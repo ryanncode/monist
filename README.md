@@ -1,6 +1,6 @@
 # <div align="center">The Monist Engine</div>
 
-_A Rust, WebGPU, WebAssembly, and Python logic engine for Quine's New Foundations (NF) weak stratification, certified SMT-LIB v2 witnessing, interactive theorem proving, and interaction net reduction — synchronized 1-to-1 with Lean 4 ([NF Sketches](https://github.com/ryanncode/nf-sketches))._
+_A Rust, WebGPU, WebAssembly, and Python logic engine for Quine's New Foundations (NF) weak stratification, interactive theorem proving, and interaction net reduction._
 
 <div align="center">
   <br>
@@ -16,125 +16,115 @@ _A Rust, WebGPU, WebAssembly, and Python logic engine for Quine's New Foundation
 
 ## Architecture & Syntactic Monism
 
-The Monist Engine evaluates first-order set-theoretic formulas under **Quine's New Foundations (NF) weak stratification**:
+The Monist Engine is a deterministic logic evaluator and hardware compilation pipeline designed for non-well-founded set theories, specifically Quine's New Foundations (NF).
 
-* **Strict Conjunctive Weak Stratification**: All atomic constraints within a quantifier scope stratify together (no DNF partial-branch loophole). Constraints compile into weighted difference graphs solved via a 3-tier pipeline:
-  1. $O(V+E)$ BFS potential solver + LCA negative-cycle extraction for pure equality/membership/Quine-pair graphs,
-  2. Iterative Tarjan 0-weight SCC contraction + Kahn DAG shortest-path solver,
-  3. Checked `i64` Bellman-Ford fallback + Karp Minimum Cycle Mean (MCM) bounds.
-* **Hybrid Universal Set (`V ∈ V`) & SC Bedrock**:
-  * **Default Mode (`EvalConfig::default()`)**: Pre-registers the Universal Set constant `V` in the Strongly Cantorian (SC) bedrock strictly **outside comprehensions** (`V in V` stratifies, while undeclared `x in x` and all comprehension interiors `{x | ...}` / `{V | V in V}` remain strictly stratified and reject self-membership).
-  * **Strict Pure NF Mode (`--strict` / `EvalConfig::strict()`)**: Disables SC neutralization so all self-membership (including `V in V`) is rejected.
-* **Dual-Verification Pipeline**: `monist-core::smt` exports strict S-expression SMT-LIB v2 witnesses (`:status sat|unsat`, `:stratification-witness`, `:negative-cycle`). Lean 4 (`nf-sketches/parse-strat --ingest-smt`) parses those witnesses and independently certifies both Rust's and Lean's outputs against total kernel-verified checkers (`verifyWitness` / `verifyNegativeCycle`) backed by soundness and completeness theorems in `StratificationSoundness.lean`.
+Mainstream type systems and formal proof assistants (ZFC, Homotopy Type Theory, Coq, Lean) enforce logical consistency through infinite hierarchical universe towers (`U0 : U1 : U2 ...`) and acyclic data dependencies. Those invariants forbid self-membership, rejecting self-referential structures and cyclic feedback graphs at the type boundary.
 
-> **Advisory Notice (P1.3):** Standalone Rust evaluation output is advisory unless independently certified via `parse-strat --ingest-smt` (automated in `scripts/run_differential_tests.sh`).
+Monist implements **Syntactic Monism**, shifting consistency enforcement from ontological hierarchies onto graph topology:
+
+* **Topological Stratification**: First-order formulas compile into weighted difference-constraint graphs under strict conjunctive weak stratification. Fast `O(V+E)` equality and DAG solvers handle the common case, backed by a checked Bellman-Ford solver and Karp's Minimum Cycle Mean (MCM) to isolate paradoxes as negative-weight cycles.
+* **Universal Set & Strongly Cantorian Bedrock**: Self-referential constants such as the Universal Set (`V ∈ V`) evaluate safely through a configurable Strongly Cantorian bedrock outside comprehensions, while comprehension interiors (`{x | ...}`) and undeclared self-membership remain strictly stratified. A `--strict` mode enforces pure Quine NF with no bedrock exemptions.
+* **GPU Interaction Combinators**: Validated formulas compile into combinator graphs and 32-bit 2-Symmetric Interaction Combinator (2-SIC) nets that reduce in parallel on WebGPU compute shaders (Metal, Vulkan, DX12) with an automatic CPU fallback.
+
+**The Dual-Verification Pipeline:** Monist pairs fast Rust execution with formal verification in its companion Lean 4 repository ([NF Sketches](https://github.com/ryanncode/nf-sketches)). The solver exports standard SMT-LIB v2 witnesses that Lean 4 independently ingests and checks against machine-checked soundness and completeness theorems. Standalone Rust outputs should be treated as advisory until certified through the Lean 4 differential pipeline.
 
 ---
 
 ## Setup and Building
 
+This repository is organized as a Cargo workspace containing the core logic crates, WebGPU shaders, WebAssembly console, Python bindings, and CLI tools.
+
 ### Quick Build & Test
 
 ```bash
-# Build all workspace crates, CLI binaries, and examples
+# Build all Rust crates, CLI binaries, and examples
 cargo build --workspace --exclude monist-python
 
-# Execute unit and integration tests across the workspace
+# Run unit and integration tests
 cargo test --workspace --exclude monist-python
 
-# Run full cross-repo certified SMT-LIB v2 + 24-formula + 11-transcript ITP parity suite
+# Run cross-repo Lean 4 SMT-LIB v2 certification and parity checks
 bash scripts/run_differential_tests.sh
 ```
 
-### Hello World: CLI Evaluation & SMT Export
+### The Interactive REPL
 
-```bash
-# 1. Stratified identity (exit 0)
-cargo run -p monist-cli -- eval "forall x . x = x"
-
-# 2. Universal Set V in V: succeeds under default SC-Bedrock, rejected under --strict
-cargo run -p monist-cli -- eval "V in V"
-cargo run -p monist-cli -- eval --strict "V in V"
-
-# 3. Russell's Paradox triggers an Extensionality Collision (exit 1)
-cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
-
-# 4. Export a strict SMT-LIB v2 witness
-cargo run -p monist-cli -- export-smt "x in y /\ y in z"
-```
-
-### The Interactive Theorem Prover (REPL)
+Launch the tactical theorem-proving environment:
 
 ```bash
 cargo run -p monist-cli -- repl
 ```
 
-Supports 1-to-1 operational parity with `nf-sketches/parse-strat` across all 20 tactics (`intro`, `exact`, `apply`, `split`, `left`, `right`, `destruct`, `rw`/`rewrite`, `refl`, `simp`, `have`, `cut`, `focus_hyp`, `defer`, `stratify`, `elevate`, `collapse_loop`, `sc_cut`, `schonfinkel`, `step`) plus `theorem`, `assume`, `deff`, `eval`, `eval_strict`, `check_strat`, `show_goal`, `qed`, `abort`, `save_session`, and `load_session`. See [CLI User Guide](docs/02-cli-guide.qmd).
+Inside the REPL, you can declare axioms (`assume`), set goals (`theorem`), define macros (`deff`), and use 20 interactive tactics (`intro`, `exact`, `apply`, `split`, `destruct`, `rw`, `simp`, `cut`, `stratify`, `elevate`, `collapse_loop`, `sc_cut`, `schonfinkel`, and more) with session save/load support. See the [CLI User Guide](docs/02-cli-guide.qmd) for full command syntax.
 
-### Python Bindings (`monist-python`)
+### Hello World: Your First Evaluation
+
+Evaluate stratified formulas, the Universal Set, and set-theoretic paradoxes from the command line:
 
 ```bash
-PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --manifest-path crates/monist-python/Cargo.toml
-pytest crates/monist-python/tests/test_eval.py
+# 1. Stratified identity passes
+cargo run -p monist-cli -- eval "forall x . x = x"
+
+# 2. Universal Set V ∈ V passes under default SC-Bedrock, fails under pure NF (--strict)
+cargo run -p monist-cli -- eval "V in V"
+cargo run -p monist-cli -- eval --strict "V in V"
+
+# 3. Russell's Paradox triggers an Extensionality Collision and halts safely
+cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
 ```
+
+### Python Bridge (`monist-python`)
+
+Python workflows (PyTorch, JAX, neuro-symbolic agent loops) can call the Monist stratification engine and retrieve certified SMT-LIB v2 witnesses through PyO3 bindings:
 
 ```python
 from monist_python import Engine, evaluate_formula, evaluate_formula_strict
 
 # Evaluate Russell's Paradox (Extensionality Collision)
 res = evaluate_formula("{x | ~(x in x)} in {x | ~(x in x)}")
-assert not res.is_stratified
-assert res.mcm == -1.0
-assert ":status unsat" in res.smt_witness
+print(res.is_stratified)  # False
+print(res.mcm)            # -1.0
 
-# Configurable Strongly Cantorian Engine
+# Configure a Strongly Cantorian bedrock or run strict pure NF
 oracle = Engine(enable_sc_bedrock=True, sc_constants=["V", "Omega"])
-assert oracle.evaluate("Omega in Omega").is_stratified
-assert not evaluate_formula_strict("V in V").is_stratified
+print(oracle.evaluate("Omega in Omega").is_stratified)  # True
+print(evaluate_formula_strict("V in V").is_stratified)  # False
 ```
 
-### Web Console (`monist-wasm` & `tools/monist-console`)
-
-```bash
-wasm-pack build crates/monist-wasm --target web --out-dir pkg
-cd tools/monist-console && npm ci && npm run build
-```
+Build the Python extension locally with `maturin develop --manifest-path crates/monist-python/Cargo.toml` (set `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` on Python 3.13+).
 
 ---
 
-## Workspace Crates
+## Core Crates
 
-### Verified Core Crates
-1. **`monist-core`**: Non-panicking constraint extractor, `EvalConfig` (default SC-Bedrock + strict NF), 3-tier $O(V+E)$ / Tarjan-DAG / checked Bellman-Ford solver, Karp MCM bounds (`ExecutionLimits`), and strict S-expression SMT-LIB v2 witness exporter (`smt.rs`).
-2. **`monist-parser`**: Unified ASCII + Unicode NF formula lexer/parser (`Result<usize, ParseError>`, strict EOF/delimiter validation, De Bruijn binding + scope IDs, comprehension terms, finite set literals, Quine pairs, macro expansion) matching `parse-strat/ParseStrat/Parser.lean` 1-to-1.
-3. **`monist-seq`**: Sound 20-tactic ITP `ReplSession` engine (sound `refl`/`collapse_loop` over positive context equalities, admissibility-only `stratify`, topologically-gated `cut`, `sc_cut`, `qed` theorem registration).
-4. **`monist-comb`**: SKI/B/C/T combinator compiler (`Compiler`), CPU bounded β-reducer, 32-bit interaction net (`GNet`: 3-bit tag + 29-bit address), and WGPU compute backend (`reduce.wgsl`, portable `atomicExchange` across Metal/Vulkan/DX12, plus automatic deterministic CPU fallback when headless).
-5. **`monist-cli`**: Command-line evaluator (`eval`, `verify`, `export-smt`, `--strict`) and interactive/piped ITP REPL.
-6. **`monist-wasm` & `tools/monist-console`**: WebAssembly bridge and React + live ReactFlow topology visualizer / ITP Infoview console.
-7. **`monist-python`**: PyO3 bindings exposing `Engine`, `evaluate_formula`, `evaluate_formula_strict`, and `PyEvaluationResult`.
+The workspace separates parsing, constraint geometry, theorem proving, GPU interaction nets, and language bindings into focused crates.
 
-### Experimental / Quarantined Prototype Crates
-The following crates and modules are exploratory prototypes clearly separated from the verified core (see `prd-monist.md` §1.4 for roadmap):
-- **`monist-verify`**: Safe `StabilizedArena<T: Zeroable + Copy>` and `IntrinsicTracker` memory-model logging prototypes.
-- **`monist-psg`**, **`monist-macros`**, **`monist-category`**: Early interface sketches for Program Hypergraphs, proc-macro staging, and Stratified Pseudo Elephant category encodings.
-- **`benches/monist-bench-gpu`**: Default target benchmarks `WgpuExecutor`; legacy OpenCL benchmarks are quarantined behind `--features experimental-ocl`.
-- **`tools/monist-cli/src/demos.rs`** & prototype examples (`experimental_database_playbook`, `holographic_burali_forti_repl`, `collider_simulation`): Illustrative terminal simulations.
+### 1. `monist-core` & `monist-parser`: The Oracle Layer
+Parses ASCII and Unicode NF formulas into a De Bruijn-indexed AST with resource budgets and macro expansion, extracts difference constraints, and solves stratification through a three-tier equality BFS, Tarjan SCC + Kahn DAG, and checked Bellman-Ford + Karp MCM pipeline. Every witness and negative cycle is verified at runtime and exportable as standard SMT-LIB v2.
 
----
+### 2. `monist-comb`: The Interaction Net Backend
+Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevation, supports bounded CPU normalization, and lowers nets into 32-bit 2-SIC interaction graphs executed across portable WebGPU compute shaders (`reduce.wgsl`) with a matching CPU fallback.
 
-## Supply-Chain & Artifact Integrity (P2)
+### 3. `monist-seq`: Sequent Calculus & ITP Engine
+Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, goal management, and JSON proof-session persistence synchronized with Lean 4's `parse-strat`.
 
-Generate a SHA-256 integrity manifest and lockfile inventory:
+### 4. `monist-wasm` & `tools/monist-console`: WebAssembly & Interactive Console
+Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, a strict/SC-bedrock toggle, and guided NF tutorials.
 
-```bash
-bash scripts/generate_integrity_manifest.sh
-```
+### 5. `monist-python`: Python Bindings
+Exposes `Engine`, `evaluate_formula`, and `evaluate_formula_strict` to Python via PyO3, returning stratification verdicts, Karp MCM bounds, collision traces, and SMT-LIB v2 witnesses.
+
+### 6. `monist-cli` & `monist-examples`: CLI & Mathematical Diagnostics
+Hosts the command-line evaluator, SMT-LIB v2 exporter, and REPL alongside runnable diagnostics exploring canonical NF constructions (Russell's Paradox, Specker's Refutation, Hailperin's axioms, Knaster-Tarski fixpoints, and GPU VSA demos).
+
+### Experimental Crates
+A few crates and optional targets are early prototypes kept clearly separate from the verified core: `monist-verify` (arena memory-model and trace prototypes), `monist-psg` (program hypergraph sketches), `monist-macros` (staging proc-macros), `monist-category` (categorical NF sketches), and legacy OpenCL benchmarks gated behind `--features experimental-ocl`.
 
 ---
 
-## Documentation
+## Documentation & Formal Theory
 
-Detailed guides and mathematical notes are available in [`docs/`](docs/):
+Detailed technical guides, benchmarks, and mathematical foundations are available in [`docs/`](docs/):
 
 * [System Architecture & Compilation Pipeline](docs/01-architecture.qmd)
 * [CLI User Guide & Tactic Cheatsheet](docs/02-cli-guide.qmd)

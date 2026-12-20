@@ -8,6 +8,6 @@ name = "monist_python"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.21.2", features = ["extension-module"] }
+pyo3 = { version = "0.21.2", features = ["extension-module", "abi3-py38"] }
 monist-core = { path = "../monist-core" }
 monist-parser = { path = "../monist-parser" }
