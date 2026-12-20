@@ -39,3 +39,4 @@ cargo bench --bench holographic_swarm --manifest-path benches/monist-bench-cpu/C
 
 # Execute GPU-bound Benchmarks (Requires OpenCL runtime)
 cargo bench --bench latbol_simulation --manifest-path benches/monist-bench-gpu/Cargo.toml
+```

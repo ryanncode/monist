@@ -28,6 +28,7 @@ The Monist Engine proposes a new metric for cognitive surveyability: **Combinato
 The engine replaces static logical axioms with high-performance computational geometry. 
 
 Frank P. Ramsey and Moses Schönfinkel both realized that mathematical logic is fundamentally graph theory:
+
 - **Ramsey Theory** analyzes the *static* geometry of graphs, proving that even in infinite chaos, bounded monochromatic sub-graphs must exist.
 - **Schönfinkel's Combinators** define the *dynamic* geometry. The $S$ combinator branches an edge; the $K$ combinator severs it.
 

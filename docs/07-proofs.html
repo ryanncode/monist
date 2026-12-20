@@ -2,20 +2,23 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.9.37">
+<meta name="generator" content="quarto-1.11.9">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>7&nbsp; Lean Proofs Repository Integration – Monist Engine: Documentation</title>
+<title>7&nbsp; Lean 4 Formal Verification Integration – Monist Engine: Documentation</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
 */
-code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: min(4vw, 1.5em);}
-div.column{flex: auto; overflow-x: auto;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 ul.task-list{list-style: none;}
 ul.task-list li input[type="checkbox"] {
@@ -72,14 +75,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="./06-benchmarks.html" rel="prev">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-7f8f88aac4f3542376d5c11b86a4c14d.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-b266ed9d27445082f9b5bb49dc2b7903.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-01a495efc5497ac6e3f5457e7ed18e65.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -109,7 +113,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 }</script>
 
   <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
-  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
 
 <script type="text/javascript">
 const typesetMath = (el) => {
@@ -140,19 +144,18 @@ window.Quarto = {
 
 </head>
 
-<body class="nav-sidebar floating nav-fixed quarto-light">
+<body class="nav-sidebar floating nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
-    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
     <a class="navbar-brand" href="./index.html">
     <span class="navbar-title">Monist Engine: Documentation</span>
     </a>
   </div>
-            <div id="quarto-search" class="" title="Search"></div>
-          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
   <span class="navbar-toggler-icon"></span>
 </button>
           <div class="collapse navbar-collapse" id="navbarCollapse">
@@ -170,15 +173,16 @@ window.Quarto = {
             <div class="quarto-navbar-tools">
     <a href="https://github.com/ryanncode/monist" title="Source Code" class="quarto-navigation-tool px-1" aria-label="Source Code"><i class="bi bi-github"></i></a>
 </div>
+            <div id="quarto-search" class="" title="Search"></div>
       </div> <!-- /container-fluid -->
     </nav>
-  <nav class="quarto-secondary-nav">
+  <nav class="quarto-secondary-nav" aria-label="Toolbar">
     <div class="container-fluid d-flex">
       <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
         <i class="bi bi-layout-text-sidebar-reverse"></i>
       </button>
-        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./07-proofs.html"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean Proofs Repository Integration</span></a></li></ol></nav>
-        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./07-proofs.html"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean 4 Formal Verification Integration</span></a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
         </a>
     </div>
   </nav>
@@ -186,7 +190,7 @@ window.Quarto = {
 <!-- content -->
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
-  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto">
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto" aria-label="Section">
     <div class="sidebar-menu-container"> 
     <ul class="list-unstyled mt-1">
         <li class="sidebar-item">
@@ -216,7 +220,7 @@ window.Quarto = {
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./04-interaction-net.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler</span></span></a>
+ <span class="menu-text"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler &amp; GPU Engine</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
@@ -234,7 +238,7 @@ window.Quarto = {
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./07-proofs.html" class="sidebar-item-text sidebar-link active">
- <span class="menu-text"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean Proofs Repository Integration</span></span></a>
+ <span class="menu-text"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean 4 Formal Verification Integration</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
@@ -257,20 +261,13 @@ window.Quarto = {
 </li>
     </ul>
     </div>
-    <nav id="TOC" role="doc-toc" class="toc-active">
+    <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
     <h2 id="toc-title">Table of contents</h2>
    
   <ul>
-  <li><a href="#running-the-lean-proofs" id="toc-running-the-lean-proofs" class="nav-link active" data-scroll-target="#running-the-lean-proofs"><span class="header-section-number">7.1</span> Running the Lean Proofs</a>
-  <ul class="collapse">
-  <li><a href="#instructions" id="toc-instructions" class="nav-link" data-scroll-target="#instructions"><span class="header-section-number">7.1.1</span> Instructions</a></li>
-  </ul></li>
-  <li><a href="#smt-lib-differential-to-lean-pipeline" id="toc-smt-lib-differential-to-lean-pipeline" class="nav-link" data-scroll-target="#smt-lib-differential-to-lean-pipeline"><span class="header-section-number">7.2</span> SMT-LIB Differential to Lean Pipeline</a></li>
-  <li><a href="#axiomatic-foundations" id="toc-axiomatic-foundations" class="nav-link" data-scroll-target="#axiomatic-foundations"><span class="header-section-number">7.3</span> Axiomatic Foundations</a></li>
-  <li><a href="#non-well-founded-set-implementation" id="toc-non-well-founded-set-implementation" class="nav-link" data-scroll-target="#non-well-founded-set-implementation"><span class="header-section-number">7.4</span> Non-Well-Founded Set Implementation</a>
-  <ul class="collapse">
-  <li><a href="#theoretical-bounds" id="toc-theoretical-bounds" class="nav-link" data-scroll-target="#theoretical-bounds"><span class="header-section-number">7.4.1</span> Theoretical Bounds</a></li>
-  </ul></li>
+  <li><a href="#building-the-zero-mathlib-lean-4-proofs" id="toc-building-the-zero-mathlib-lean-4-proofs" class="nav-link active" data-scroll-target="#building-the-zero-mathlib-lean-4-proofs"><span class="header-section-number">7.1</span> Building the Zero-Mathlib Lean 4 Proofs</a></li>
+  <li><a href="#end-to-end-smt-lib-v2-spec-parity-differential-pipeline" id="toc-end-to-end-smt-lib-v2-spec-parity-differential-pipeline" class="nav-link" data-scroll-target="#end-to-end-smt-lib-v2-spec-parity-differential-pipeline"><span class="header-section-number">7.2</span> End-to-End SMT-LIB v2 Spec-Parity &amp; Differential Pipeline</a></li>
+  <li><a href="#non-well-founded-semantics-bounded-pole-realizability" id="toc-non-well-founded-semantics-bounded-pole-realizability" class="nav-link" data-scroll-target="#non-well-founded-semantics-bounded-pole-realizability"><span class="header-section-number">7.3</span> Non-Well-Founded Semantics &amp; Bounded-Pole Realizability</a></li>
   </ul>
 </nav>
 </nav>
@@ -279,11 +276,11 @@ window.Quarto = {
     <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content">
+<main class="content" id="quarto-document-content" tabindex="-1">
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean Proofs Repository Integration</span></h1>
+<h1 class="title"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean 4 Formal Verification Integration</span></h1>
 </div>
 
 
@@ -300,57 +297,64 @@ window.Quarto = {
 </header>
 
 
-<p>This document provides detailed instructions for verification firms and hardware engineers to run and verify the Lean formal proofs underlying the Monist Engine’s core semantics and execution model.</p>
-<section id="running-the-lean-proofs" class="level2" data-number="7.1">
-<h2 data-number="7.1" class="anchored" data-anchor-id="running-the-lean-proofs"><span class="header-section-number">7.1</span> Running the Lean Proofs</h2>
-<p>To locally verify the mathematical foundations of the Monist Engine, you will need a working Lean 4 environment managed by <code>elan</code>.</p>
-<section id="instructions" class="level3" data-number="7.1.1">
-<h3 data-number="7.1.1" class="anchored" data-anchor-id="instructions"><span class="header-section-number">7.1.1</span> Instructions</h3>
+<p>This guide explains how to build the companion Lean 4 verification repository (<a href="https://github.com/ryanncode/nf-sketches">nf-sketches</a>) and run the cross-language differential pipeline that certifies outputs from the Rust Monist Engine.</p>
+<div class="callout callout-style-default callout-important callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Important</span>Advisory Verification Notice
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Graph extractions, stratification bounds, and SMT-LIB v2 witnesses produced directly by the Rust <code>monist-core</code> engine are <strong>advisory unless independently certified</strong> by Lean 4’s zero-axiom <code>verifyWitness</code> and <code>verifyNegativeCycle</code> checkers via <code>nf-sketches/parse-strat --ingest-smt</code>. Only witnesses that pass Lean 4 certification carry machine-checked soundness and completeness guarantees (<code>certified_stratification_sound</code> and <code>certified_stratification_complete</code> in <code>nf-validate/NfValidate/StratificationSoundness.lean</code>).</p>
+</div>
+</div>
+<section id="building-the-zero-mathlib-lean-4-proofs" class="level2" data-number="7.1">
+<h2 data-number="7.1" class="anchored" data-anchor-id="building-the-zero-mathlib-lean-4-proofs"><span class="header-section-number">7.1</span> Building the Zero-Mathlib Lean 4 Proofs</h2>
+<p>All four packages in <code>nf-sketches</code> (<code>nf-validate</code>, <code>parse-strat</code>, <code>seq-embed</code>, and <code>untyped-comb</code>) are <strong>100% Mathlib-free</strong> and compile directly on Lean 4’s core <code>Init</code> library using only <code>elan</code>.</p>
 <ol type="1">
-<li><p><strong>Environment Setup</strong>: Ensure <code>elan</code> is installed and up-to-date.</p></li>
-<li><p><strong>Clone the Companion Repository</strong>: The formal proofs reside in a separate repository. Clone it as a sibling directory to <code>monist</code>:</p>
+<li><p><strong>Clone the companion repository</strong> as a sibling directory next to <code>monist</code>:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> clone https://github.com/ryanncode/nf-sketches.git</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
-<li><p><strong>Retrieve Dependencies</strong>: Navigate to the <code>nf-sketches</code> directory and fetch the required mathlib components:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">lake</span> fetch</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
-<li><p><strong>Execution</strong>: Run the build command to compile and verify all theorems in the repository:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">lake</span> build</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>A successful build with no output indicates that all proofs have been formally verified by the Lean 4 kernel.</p></li>
+<li><p><strong>Build and verify each Lake package</strong> from its directory so <code>elan</code> loads the pinned toolchain:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> nf-sketches/nf-validate <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build NfValidate NfValidate.Statements NfValidate.PrintAxioms</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../untyped-comb <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> env lean UntypedComb/DAGTests.lean</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../seq-embed <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../parse-strat <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> env lean Tests/test_suite.lean</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
 </ol>
-</section>
-</section>
-<section id="smt-lib-differential-to-lean-pipeline" class="level2" data-number="7.2">
-<h2 data-number="7.2" class="anchored" data-anchor-id="smt-lib-differential-to-lean-pipeline"><span class="header-section-number">7.2</span> SMT-LIB Differential to Lean Pipeline</h2>
-<p>To guarantee absolute mathematical equivalence between the high-speed Rust evaluator and the formally verified Lean architecture, we employ a Differential Equivalence Testing pipeline linking <code>monist</code> to our Lean formalization (<a href="https://github.com/ryanncode/nf-sketches/tree/main/parse-strat">nf-sketches/parse-strat</a>).</p>
-<p>When a <code>monist-examples</code> mathematical test executes, the <code>monist-core</code> engine seamlessly generates an SMT-LIB witness of the topological graph, explicitly capturing evaluation limits, bounds, and Extensionality Collisions. This witness is then piped directly into the Lean interpreter (<code>lake exe parse-strat --ingest-smt</code>), which uses its own completely independent topological Bellman-Ford implementation to trace the exact same SMT constraints.</p>
-<p>To manually pipe a diagnostic test directly into the Lean 4 interpreter:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> tools/monist-examples</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">--bin</span> specker_refutation <span class="kw">|</span> <span class="fu">awk</span> <span class="st">'/; === BEGIN STRATIFICATION WITNESS ===/{flag=1; print; next} /; === END STRATIFICATION WITNESS ===/{print; flag=0} flag'</span> <span class="op">&gt;</span> out.smt</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../../../nf-sketches/parse-strat</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="ex">lake</span> exe parse-strat <span class="at">--ingest-smt</span> <span class="op">&lt;</span> ../../monist/tools/monist-examples/out.smt</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Alternatively, you can run the full automated cross-language verification script from the root of the <code>monist</code> directory:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./scripts/run_differential_tests.sh</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</section>
-<section id="axiomatic-foundations" class="level2" data-number="7.3">
-<h2 data-number="7.3" class="anchored" data-anchor-id="axiomatic-foundations"><span class="header-section-number">7.3</span> Axiomatic Foundations</h2>
-<p>Our verification framework minimizes assumptions, strictly relying on a well-defined set of axioms and categorical constructs to bridge interaction combinators and physical hardware evaluation. This establishes the structural certainty required to formally verify deterministic execution models for scalable AI oversight:</p>
+<p>Building <code>NfValidate.PrintAxioms</code> executes an automated elaboration-time audit across 30 core declarations, verifying that:</p>
 <ul>
-<li><strong>Extensionality</strong>: Utilized extensively to prove the behavioral equivalence of compiled interaction net rewrites against high-level lambda calculus terms.</li>
-<li><strong>T-relative Adjunctions</strong>: The theoretical cornerstone establishing the correctness, safety, and deadlock-freedom of our lock-free concurrent traversals across asynchronous multi-GPU boundaries.</li>
+<li>The executable witness/cycle checkers and constraint extractors (<code>verifyWitness</code>, <code>verifyNegativeCycle</code>, <code>extractConstraintsWithSC</code>, <code>buildEdges</code>, <code>relaxEdges</code>) depend on <strong>zero axioms</strong>.</li>
+<li>The core soundness, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on <strong>zero <code>Classical.choice</code></strong> (using at most kernel <code>propext</code> and <code>Quot.sound</code>).</li>
+<li>Every frozen verification contract in <code>NfValidate.Statements</code> bans <code>sorry</code>, <code>native_decide</code>, and custom axioms, and lives strictly flat in <code>Type 0</code>/<code>Prop</code> with <strong>zero universe polymorphism</strong>.</li>
 </ul>
 </section>
-<section id="non-well-founded-set-implementation" class="level2" data-number="7.4">
-<h2 data-number="7.4" class="anchored" data-anchor-id="non-well-founded-set-implementation"><span class="header-section-number">7.4</span> Non-Well-Founded Set Implementation</h2>
-<p>The Monist Engine natively models cyclic, infinite, and self-referential data structures (such as Russell’s paradox variants and Quines) without the overhead of traditional garbage collection. We utilize a localized, affine-typed graph representation based on non-well-founded set theory.</p>
-<section id="theoretical-bounds" class="level3" data-number="7.4.1">
-<h3 data-number="7.4.1" class="anchored" data-anchor-id="theoretical-bounds"><span class="header-section-number">7.4.1</span> Theoretical Bounds</h3>
+<section id="end-to-end-smt-lib-v2-spec-parity-differential-pipeline" class="level2" data-number="7.2">
+<h2 data-number="7.2" class="anchored" data-anchor-id="end-to-end-smt-lib-v2-spec-parity-differential-pipeline"><span class="header-section-number">7.2</span> End-to-End SMT-LIB v2 Spec-Parity &amp; Differential Pipeline</h2>
+<p>Monist and NF Sketches are linked by an automated differential verification pipeline (<a href="../scripts/run_differential_tests.sh"><code>scripts/run_differential_tests.sh</code></a>) that checks both solver agreement and formula-to-constraint faithfulness:</p>
+<ol type="1">
+<li><strong>Formula Spec-Parity:</strong> When <code>monist-cli</code> exports an SMT-LIB v2 (<code>QF_LIA</code>) witness, it includes the originating <code>:formula-source</code>, <code>:eval-mode</code> (<code>sc-bedrock</code> or <code>strict</code>), and structured <code>:var-map</code>. Lean’s <code>ParseStrat.SmtIngest</code> independently re-parses the formula, regenerates the canonical constraint graph, and rejects the block if the asserted edges diverge from the claimed formula.</li>
+<li><strong>Independent Certification &amp; Tamper Controls:</strong> Lean runs its own solver and validates both Rust’s and Lean’s witnesses or negative cycles through <code>verifyWitness</code> and <code>verifyNegativeCycle</code>. Negative tamper tests confirm that corrupted SAT witnesses, invalid negative cycles, and mismatched <code>:formula-source</code> assertions are all rejected with non-zero exit codes.</li>
+<li><strong>Optional Multi-Solver Cross-Check:</strong> When <code>z3</code> or <code>cvc5</code> is available on <code>PATH</code>, the differential script automatically cross-checks the exported <code>QF_LIA</code> blocks alongside Lean’s kernel verifier.</li>
+</ol>
+<p>To run a single-formula round-trip or the complete differential, tamper, and ITP parity suite:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Single-formula SMT-LIB v2 spec-parity certification</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">-p</span> monist-cli <span class="at">--</span> export-smt <span class="st">"x in y /\ y in z"</span> <span class="dt">\</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">|</span> <span class="kw">(</span><span class="bu">cd</span> ../nf-sketches/parse-strat <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> exe parse-strat <span class="at">--ingest-smt</span><span class="kw">)</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co"># Full multi-block certification, tamper rejection, formula parity, and ITP transcript suite</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/run_differential_tests.sh</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="non-well-founded-semantics-bounded-pole-realizability" class="level2" data-number="7.3">
+<h2 data-number="7.3" class="anchored" data-anchor-id="non-well-founded-semantics-bounded-pole-realizability"><span class="header-section-number">7.3</span> Non-Well-Founded Semantics &amp; Bounded-Pole Realizability</h2>
+<p>Rather than enforcing consistency through an unbounded cumulative hierarchy of universes, both repositories separate <strong>static stratification verification</strong> from <strong>untyped bounded execution</strong>:</p>
 <ul>
-<li><strong>Topological Acyclicity Profiles</strong>: By projecting interaction nets into topological pseudomanifolds, we can statically bound the evaluation complexity of corecursive types.</li>
-<li><strong>Time Complexity</strong>: The resolution of cyclic and potentially non-terminating interactions is strictly bounded to <span class="math inline">\(O(V \log V)\)</span>, where <span class="math inline">\(V\)</span> represents the number of active agent vertices. This guarantees termination of structural sharing limiters.</li>
-<li><strong>Space Complexity</strong>: Memory overhead is mathematically bounded to <span class="math inline">\(O(N)\)</span> for <span class="math inline">\(N\)</span> agents. This is enforced by our lock-free memory pool allocator that reclaims nodes via local graph retractions, preventing memory leaks in non-well-founded structures.</li>
+<li><strong>Stratification Geometry:</strong> Formulas compile into finite integer difference graphs where self-referential paradoxes appear as negative-weight cycles, while declared Strongly Cantorian constants (such as <span class="math inline">\(V \in V\)</span> outside comprehensions) remain admissible under default bedrock settings and are rejected under <code>--strict</code>.</li>
+<li><strong>Bounded-Pole Realizability:</strong> Untyped combinators (<code>UntypedComb.Realizability</code>) and 32-bit interaction nets (<code>monist-comb::realizability</code>) are specified behaviorally by pairing open terms with counter-environments and testing convergence inside a step budget derived from exact Karp Minimum Cycle Mean bounds.</li>
 </ul>
 
 
-</section>
 </section>
 
 </main> <!-- /main -->
@@ -432,7 +436,8 @@ window.Quarto = {
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }
       // Inspect non-navigation links and adorn them if external
-     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
       for (var i=0; i<links.length; i++) {
         const link = links[i];
         if (!isInternal(link.href)) {
@@ -441,8 +446,69 @@ window.Quarto = {
           if (link.dataset.originalHref !== undefined) {
             link.href = link.dataset.originalHref;
           }
+          if (!link.classList.contains('no-external-icon')) {
+          }
         }
       }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
     function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
       const config = {
         allowHTML: true,
@@ -456,6 +522,7 @@ window.Quarto = {
         interactiveBorder: 10,
         theme: 'quarto',
         placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
       };
       if (contentFn) {
         config.content = contentFn;
@@ -618,44 +685,54 @@ window.Quarto = {
           const lineIds = lines.map((line) => {
             return targetCell + "-" + line;
           })
-          let top = null;
-          let height = null;
-          let parent = null;
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
           if (lineIds.length > 0) {
-              //compute the position of the single el (top and bottom and make a div)
-              const el = window.document.getElementById(lineIds[0]);
-              top = el.offsetTop;
-              height = el.offsetHeight;
-              parent = el.parentElement.parentElement;
-            if (lineIds.length > 1) {
-              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
-              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
-              height = bottom - top;
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
             }
-            if (top !== null && height !== null && parent !== null) {
-              // cook up a div (if necessary) and position it 
-              let div = window.document.getElementById("code-annotation-line-highlight");
-              if (div === null) {
-                div = window.document.createElement("div");
-                div.setAttribute("id", "code-annotation-line-highlight");
-                div.style.position = 'absolute';
-                parent.appendChild(div);
-              }
-              div.style.top = top - 2 + "px";
-              div.style.height = height + 4 + "px";
-              div.style.left = 0;
-              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
-              if (gutterDiv === null) {
-                gutterDiv = window.document.createElement("div");
-                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
-                gutterDiv.style.position = 'absolute';
-                const codeCell = window.document.getElementById(targetCell);
-                const gutter = codeCell.querySelector('.code-annotation-gutter');
-                gutter.appendChild(gutterDiv);
-              }
-              gutterDiv.style.top = top - 2 + "px";
-              gutterDiv.style.height = height + 4 + "px";
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
             }
+            placeBand(gutterDiv, el, lastEl);
             selectedAnnoteEl = annoteEl;
           }
         };
@@ -754,7 +831,10 @@ window.Quarto = {
     }
   });
   </script>
-<nav class="page-navigation">
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+<nav class="page-navigation" aria-label="Page">
   <div class="nav-page nav-page-previous">
       <a href="./06-benchmarks.html" class="pagination-link" aria-label="Reproducible Performance Benchmarks Matrix">
         <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text"><span class="chapter-number">6</span>&nbsp; <span class="chapter-title">Reproducible Performance Benchmarks Matrix</span></span>

@@ -2,9 +2,11 @@
 
 This guide explains how to build the companion Lean 4 verification repository ([nf-sketches](https://github.com/ryanncode/nf-sketches)) and run the cross-language differential pipeline that certifies outputs from the Rust Monist Engine.
 
-> [!IMPORTANT]
-> **Advisory Verification Notice**
-> Graph extractions, stratification bounds, and SMT-LIB v2 witnesses produced directly by the Rust `monist-core` engine are **advisory unless independently certified** by Lean 4's zero-axiom `verifyWitness` and `verifyNegativeCycle` checkers via `nf-sketches/parse-strat --ingest-smt`. Only witnesses that pass Lean 4 certification carry machine-checked soundness and completeness guarantees (`certified_stratification_sound` and `certified_stratification_complete` in `nf-validate/NfValidate/StratificationSoundness.lean`).
+::: {.callout-important}
+## Advisory Verification Notice
+
+Graph extractions, stratification bounds, and SMT-LIB v2 witnesses produced directly by the Rust `monist-core` engine are **advisory unless independently certified** by Lean 4's zero-axiom `verifyWitness` and `verifyNegativeCycle` checkers via `nf-sketches/parse-strat --ingest-smt`. Only witnesses that pass Lean 4 certification carry machine-checked soundness and completeness guarantees (`certified_stratification_sound` and `certified_stratification_complete` in `nf-validate/NfValidate/StratificationSoundness.lean`).
+:::
 
 ## Building the Zero-Mathlib Lean 4 Proofs
 

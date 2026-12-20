@@ -2,61 +2,29 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.9.37">
+<meta name="generator" content="quarto-1.11.9">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>4&nbsp; The Interaction Net Compiler – Monist Engine: Documentation</title>
+<title>4&nbsp; The Interaction Net Compiler &amp; GPU Engine – Monist Engine: Documentation</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
 */
-code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: min(4vw, 1.5em);}
-div.column{flex: auto; overflow-x: auto;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 ul.task-list{list-style: none;}
 ul.task-list li input[type="checkbox"] {
   width: 0.8em;
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
-}
-/* CSS for syntax highlighting */
-html { -webkit-text-size-adjust: 100%; }
-pre > code.sourceCode { white-space: pre; position: relative; }
-pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
-pre > code.sourceCode > span:empty { height: 1.2em; }
-.sourceCode { overflow: visible; }
-code.sourceCode > span { color: inherit; text-decoration: inherit; }
-div.sourceCode { margin: 1em 0; }
-pre.sourceCode { margin: 0; }
-@media screen {
-div.sourceCode { overflow: auto; }
-}
-@media print {
-pre > code.sourceCode { white-space: pre-wrap; }
-pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
-}
-pre.numberSource code
-  { counter-reset: source-line 0; }
-pre.numberSource code > span
-  { position: relative; left: -4em; counter-increment: source-line; }
-pre.numberSource code > span > a:first-child::before
-  { content: counter(source-line);
-    position: relative; left: -1em; text-align: right; vertical-align: baseline;
-    border: none; display: inline-block;
-    -webkit-touch-callout: none; -webkit-user-select: none;
-    -khtml-user-select: none; -moz-user-select: none;
-    -ms-user-select: none; user-select: none;
-    padding: 0 4px; width: 4em;
-  }
-pre.numberSource { margin-left: 3em;  padding-left: 4px; }
-div.sourceCode
-  {   }
-@media screen {
-pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
 }
 </style>
 
@@ -72,14 +40,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="./03-examples-and-primitives.html" rel="prev">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-7f8f88aac4f3542376d5c11b86a4c14d.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-b266ed9d27445082f9b5bb49dc2b7903.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-01a495efc5497ac6e3f5457e7ed18e65.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -108,51 +77,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   }
 }</script>
 
-  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
-  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
-
-<script type="text/javascript">
-const typesetMath = (el) => {
-  if (window.MathJax) {
-    // MathJax Typeset
-    window.MathJax.typeset([el]);
-  } else if (window.katex) {
-    // KaTeX Render
-    var mathElements = el.getElementsByClassName("math");
-    var macros = [];
-    for (var i = 0; i < mathElements.length; i++) {
-      var texText = mathElements[i].firstChild;
-      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
-        window.katex.render(texText.data, mathElements[i], {
-          displayMode: mathElements[i].classList.contains('display'),
-          throwOnError: false,
-          macros: macros,
-          fleqn: false
-        });
-      }
-    }
-  }
-}
-window.Quarto = {
-  typesetMath
-};
-</script>
 
 </head>
 
-<body class="nav-sidebar floating nav-fixed quarto-light">
+<body class="nav-sidebar floating nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
-    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
     <a class="navbar-brand" href="./index.html">
     <span class="navbar-title">Monist Engine: Documentation</span>
     </a>
   </div>
-            <div id="quarto-search" class="" title="Search"></div>
-          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
   <span class="navbar-toggler-icon"></span>
 </button>
           <div class="collapse navbar-collapse" id="navbarCollapse">
@@ -170,15 +109,16 @@ window.Quarto = {
             <div class="quarto-navbar-tools">
     <a href="https://github.com/ryanncode/monist" title="Source Code" class="quarto-navigation-tool px-1" aria-label="Source Code"><i class="bi bi-github"></i></a>
 </div>
+            <div id="quarto-search" class="" title="Search"></div>
       </div> <!-- /container-fluid -->
     </nav>
-  <nav class="quarto-secondary-nav">
+  <nav class="quarto-secondary-nav" aria-label="Toolbar">
     <div class="container-fluid d-flex">
       <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
         <i class="bi bi-layout-text-sidebar-reverse"></i>
       </button>
-        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./04-interaction-net.html"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler</span></a></li></ol></nav>
-        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./04-interaction-net.html"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler &amp; GPU Engine</span></a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
         </a>
     </div>
   </nav>
@@ -186,7 +126,7 @@ window.Quarto = {
 <!-- content -->
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
-  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto">
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto" aria-label="Section">
     <div class="sidebar-menu-container"> 
     <ul class="list-unstyled mt-1">
         <li class="sidebar-item">
@@ -216,7 +156,7 @@ window.Quarto = {
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./04-interaction-net.html" class="sidebar-item-text sidebar-link active">
- <span class="menu-text"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler</span></span></a>
+ <span class="menu-text"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler &amp; GPU Engine</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
@@ -234,7 +174,7 @@ window.Quarto = {
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./07-proofs.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean Proofs Repository Integration</span></span></a>
+ <span class="menu-text"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Lean 4 Formal Verification Integration</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
@@ -257,16 +197,16 @@ window.Quarto = {
 </li>
     </ul>
     </div>
-    <nav id="TOC" role="doc-toc" class="toc-active">
+    <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
     <h2 id="toc-title">Table of contents</h2>
    
   <ul>
-  <li><a href="#primitives-and-operations" id="toc-primitives-and-operations" class="nav-link active" data-scroll-target="#primitives-and-operations"><span class="header-section-number">4.1</span> Primitives and Operations</a>
+  <li><a href="#core-design" id="toc-core-design" class="nav-link active" data-scroll-target="#core-design"><span class="header-section-number">4.1</span> Core Design</a>
   <ul class="collapse">
-  <li><a href="#bit-tagged-pointers-the-wgpu-executor" id="toc-bit-tagged-pointers-the-wgpu-executor" class="nav-link" data-scroll-target="#bit-tagged-pointers-the-wgpu-executor"><span class="header-section-number">4.1.1</span> 32-Bit Tagged Pointers &amp; The WGPU Executor</a></li>
-  <li><a href="#atomic-compare-and-swap-cas" id="toc-atomic-compare-and-swap-cas" class="nav-link" data-scroll-target="#atomic-compare-and-swap-cas"><span class="header-section-number">4.1.2</span> Atomic Compare-And-Swap (CAS)</a></li>
-  <li><a href="#cycle-garbage-collection-sweep" id="toc-cycle-garbage-collection-sweep" class="nav-link" data-scroll-target="#cycle-garbage-collection-sweep"><span class="header-section-number">4.1.3</span> Cycle Garbage Collection Sweep</a></li>
+  <li><a href="#bit-tagged-ports-portable-lock-free-atomics" id="toc-bit-tagged-ports-portable-lock-free-atomics" class="nav-link" data-scroll-target="#bit-tagged-ports-portable-lock-free-atomics"><span class="header-section-number">4.1.1</span> 32-Bit Tagged Ports &amp; Portable Lock-Free Atomics</a></li>
+  <li><a href="#slot-classification-auxiliary-wire-preserving-2-sic-rewrites" id="toc-slot-classification-auxiliary-wire-preserving-2-sic-rewrites" class="nav-link" data-scroll-target="#slot-classification-auxiliary-wire-preserving-2-sic-rewrites"><span class="header-section-number">4.1.2</span> Slot Classification &amp; Auxiliary-Wire-Preserving 2-SIC Rewrites</a></li>
   </ul></li>
+  <li><a href="#bounded-pole-interactive-realizability-convergence-telemetry" id="toc-bounded-pole-interactive-realizability-convergence-telemetry" class="nav-link" data-scroll-target="#bounded-pole-interactive-realizability-convergence-telemetry"><span class="header-section-number">4.2</span> Bounded-Pole Interactive Realizability &amp; Convergence Telemetry</a></li>
   </ul>
 </nav>
 </nav>
@@ -275,11 +215,11 @@ window.Quarto = {
     <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content">
+<main class="content" id="quarto-document-content" tabindex="-1">
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler</span></h1>
+<h1 class="title"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The Interaction Net Compiler &amp; GPU Engine</span></h1>
 </div>
 
 
@@ -296,60 +236,34 @@ window.Quarto = {
 </header>
 
 
-<p>The Monist Engine relies heavily on <code>monist-comb</code> to compile pure topological matrices into lock-free WGSL Interaction Nets (<span class="math inline">\(S, K, I\)</span> combinators). This allows parallel execution across the GPU physics layer.</p>
-<section id="primitives-and-operations" class="level2" data-number="4.1">
-<h2 data-number="4.1" class="anchored" data-anchor-id="primitives-and-operations"><span class="header-section-number">4.1</span> Primitives and Operations</h2>
-<section id="bit-tagged-pointers-the-wgpu-executor" class="level3" data-number="4.1.1">
-<h3 data-number="4.1.1" class="anchored" data-anchor-id="bit-tagged-pointers-the-wgpu-executor"><span class="header-section-number">4.1.1</span> 32-Bit Tagged Pointers &amp; The WGPU Executor</h3>
-<p>To maximize throughput and ensure complex topological graphs fit entirely within ultra-fast GPU cache, the Monist Engine compresses all node interactions into a native arena using <strong>32-bit tagged pointers</strong>, bypassing the overhead of standard 64-bit memory addressing.</p>
-<p>The engine uses standard Rust multi-threading bridged to WebGPU (<code>wgpu</code>) APIs, avoiding synchronization overhead. The <code>WgpuExecutor</code> sets up an isolated arena within VRAM.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// From crates/monist-comb/src/backend.rs</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">pub</span> <span class="kw">fn</span> execute(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> net<span class="op">:</span> <span class="op">&amp;</span>GNet) <span class="op">-&gt;</span> (GNet<span class="op">,</span> GpuState) <span class="op">{</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Buffers initialized with `wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC`</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// No CPU-side mutexes exist.</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>monist-comb</code> compiles stratified formulas from <code>monist-core</code> into variable-free combinatory logic (<code>S</code>, <code>K</code>, <code>I</code>, <code>B</code>, <code>C</code>, <code>T</code>) and lowers them into flat 32-bit 2-Symmetric Interaction Combinator (2-SIC) nets (<code>GNet</code>) executed on WebGPU compute shaders (<code>reduce.wgsl</code>) with a matching deterministic CPU fallback.</p>
+<section id="core-design" class="level2" data-number="4.1">
+<h2 data-number="4.1" class="anchored" data-anchor-id="core-design"><span class="header-section-number">4.1</span> Core Design</h2>
+<section id="bit-tagged-ports-portable-lock-free-atomics" class="level3" data-number="4.1.1">
+<h3 data-number="4.1.1" class="anchored" data-anchor-id="bit-tagged-ports-portable-lock-free-atomics"><span class="header-section-number">4.1.1</span> 32-Bit Tagged Ports &amp; Portable Lock-Free Atomics</h3>
+<p>Every interaction port packs a 3-bit node/value tag and a 29-bit address or numeric payload into a single 32-bit word (<code>Port(u32)</code>), avoiding 64-bit atomic portability limits across Vulkan, Apple Metal, DX12, and WebGPU.</p>
+<p>Rather than relying on <code>atomicCompareExchangeWeak</code> spin-locks (which fail on Apple Metal MSL backends), <code>reduce.wgsl</code> uses portable <code>atomicExchange</code> and signed <code>atomic&lt;i32&gt;</code> free-list accounting. When no hardware GPU adapter is available (for example, in headless CI), <code>WgpuExecutor</code> automatically falls back to a deterministic CPU mirror implementing the exact same rewrite and garbage-collection semantics.</p>
 </section>
-<section id="atomic-compare-and-swap-cas" class="level3" data-number="4.1.2">
-<h3 data-number="4.1.2" class="anchored" data-anchor-id="atomic-compare-and-swap-cas"><span class="header-section-number">4.1.2</span> Atomic Compare-And-Swap (CAS)</h3>
-<p>Because interaction net combinators are physically constrained local rewrites, thread-safety is fully enforced by WGSL’s atomic pointer manipulation. A tight spin-lock guarantees safe parallel writes during combinatory reductions.</p>
-<pre class="wgsl"><code>// From crates/monist-comb/src/reduce.wgsl
-fn atomic_write_port(idx: u32, port_id: u32, val: u32) {
-    var expected: u32;
-    var success = false;
-    
-    // Spin-lock CAS loop to guarantee thread safety
-    loop {
-        if (port_id == 1u) {
-            expected = atomicLoad(&amp;arena[idx].port1);
-            let res = atomicCompareExchangeWeak(&amp;arena[idx].port1, expected, val);
-            success = res.exchanged;
-        } else {
-            // port 2...
-        }
-        if (success) { break; }
-    }
-}</code></pre>
+<section id="slot-classification-auxiliary-wire-preserving-2-sic-rewrites" class="level3" data-number="4.1.2">
+<h3 data-number="4.1.2" class="anchored" data-anchor-id="slot-classification-auxiliary-wire-preserving-2-sic-rewrites"><span class="header-section-number">4.1.2</span> Slot Classification &amp; Auxiliary-Wire-Preserving 2-SIC Rewrites</h3>
+<p>Each slot in the flat arena is explicitly classified via a <code>slot_kind</code> storage buffer (<code>KIND_FREE</code>, <code>KIND_NODE</code>, <code>KIND_WIRE</code>, <code>KIND_VAR</code>) before dispatch. Only top-level <code>KIND_WIRE</code> active pairs trigger reductions, preventing a node’s own auxiliary ports from colliding with each other.</p>
+<ul>
+<li><strong>Annihilation (<code>tag1 == tag2</code>):</strong> Colliding identical constructors or duplicators reclaim both nodes and connect their corresponding auxiliary ports directly.</li>
+<li><strong>Commutation (<code>tag1 != tag2</code>):</strong> When a duplicator commutes through a constructor, four fresh nodes and four wait-free linear wire variables (<code>TAG_VAR</code>) preserve and rewire every auxiliary port without losing downstream subgraphs.</li>
+<li><strong>Erasure Propagation &amp; Cycle GC:</strong> Eraser (<code>TAG_ERA</code>) interactions propagate cleanly into active children, followed by an isolated <code>cycle_gc</code> pass that detects and reclaims disconnected self-loop nodes directly in VRAM.</li>
+</ul>
 </section>
-<section id="cycle-garbage-collection-sweep" class="level3" data-number="4.1.3">
-<h3 data-number="4.1.3" class="anchored" data-anchor-id="cycle-garbage-collection-sweep"><span class="header-section-number">4.1.3</span> Cycle Garbage Collection Sweep</h3>
-<p>Unlike traditional logic evaluators which rely on complex, tracing garbage collectors over cyclic dependency graphs, the Monist WGSL compute shader performs an <span class="math inline">\(O(1)\)</span> isolated pass over active arena nodes.</p>
-<p>Because Interaction Nets are inherently un-typed, self-referential paradoxes manifest as physically disconnected “floating” memory rings in the node space.</p>
-<pre class="wgsl"><code>// Cycle Garbage Collection within reduce.wgsl
-// If a node points to itself on both ports, it is an isolated cyclic leak.
-if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
-    let val1 = get_val(p1);
-    let val2 = get_val(p2);
-    if (val1 == idx &amp;&amp; val2 == idx) {
-        // Reclaim disconnected cycle
-        atomic_write_port(idx, 1u, make_port(TAG_ERA, 0u));
-        atomic_write_port(idx, 2u, make_port(TAG_ERA, 0u));
-        push_free(idx);
-    }
-}</code></pre>
-<p>By coupling the <code>TAG_ERA</code> destruction pattern with atomic free list head modifications, the engine continuously reclaims anomalous unstratified logic physically in VRAM.</p>
+</section>
+<section id="bounded-pole-interactive-realizability-convergence-telemetry" class="level2" data-number="4.2">
+<h2 data-number="4.2" class="anchored" data-anchor-id="bounded-pole-interactive-realizability-convergence-telemetry"><span class="header-section-number">4.2</span> Bounded-Pole Interactive Realizability &amp; Convergence Telemetry</h2>
+<p>Because untyped interaction nets admit arbitrary self-reference without static termination types, <code>monist-comb::realizability</code> specifies open nets behaviorally—mirroring Lean 4’s <code>UntypedComb.Realizability</code>:</p>
+<ul>
+<li>A <strong>Bounded Pole</strong> (<code>PoleConfig</code>) caps execution using the exact Karp Minimum Cycle Mean step limit computed by <code>monist-core</code> (and shifts budgets under Strongly Cantorian depth bounds). Any negative-MCM graph immediately halts with <code>PoleOutcome::NegativeCycleRegress</code>.</li>
+<li><strong>Counter-Net Environments</strong> (<code>CounterNet</code>) wire test harnesses (erasure, port coupling, or closed inspection) into a target net and verify whether reduction converges cleanly with zero remaining active wire pairs (<code>count_active_wire_pairs == 0</code>).</li>
+<li><strong>Real Convergence Telemetry:</strong> <code>monist-seq::telemetry</code> reads the post-execution net and <code>GpuState</code> through this classifier so every run reports its genuine halt reason and remaining active-pair count, verified for CPU-vs-GPU invariance across integration tests on Apple Metal and CPU fallback.</li>
+</ul>
 
 
-</section>
 </section>
 
 </main> <!-- /main -->
@@ -431,7 +345,8 @@ if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }
       // Inspect non-navigation links and adorn them if external
-     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
       for (var i=0; i<links.length; i++) {
         const link = links[i];
         if (!isInternal(link.href)) {
@@ -440,8 +355,69 @@ if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
           if (link.dataset.originalHref !== undefined) {
             link.href = link.dataset.originalHref;
           }
+          if (!link.classList.contains('no-external-icon')) {
+          }
         }
       }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
     function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
       const config = {
         allowHTML: true,
@@ -455,6 +431,7 @@ if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
         interactiveBorder: 10,
         theme: 'quarto',
         placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
       };
       if (contentFn) {
         config.content = contentFn;
@@ -617,44 +594,54 @@ if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
           const lineIds = lines.map((line) => {
             return targetCell + "-" + line;
           })
-          let top = null;
-          let height = null;
-          let parent = null;
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
           if (lineIds.length > 0) {
-              //compute the position of the single el (top and bottom and make a div)
-              const el = window.document.getElementById(lineIds[0]);
-              top = el.offsetTop;
-              height = el.offsetHeight;
-              parent = el.parentElement.parentElement;
-            if (lineIds.length > 1) {
-              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
-              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
-              height = bottom - top;
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
             }
-            if (top !== null && height !== null && parent !== null) {
-              // cook up a div (if necessary) and position it 
-              let div = window.document.getElementById("code-annotation-line-highlight");
-              if (div === null) {
-                div = window.document.createElement("div");
-                div.setAttribute("id", "code-annotation-line-highlight");
-                div.style.position = 'absolute';
-                parent.appendChild(div);
-              }
-              div.style.top = top - 2 + "px";
-              div.style.height = height + 4 + "px";
-              div.style.left = 0;
-              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
-              if (gutterDiv === null) {
-                gutterDiv = window.document.createElement("div");
-                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
-                gutterDiv.style.position = 'absolute';
-                const codeCell = window.document.getElementById(targetCell);
-                const gutter = codeCell.querySelector('.code-annotation-gutter');
-                gutter.appendChild(gutterDiv);
-              }
-              gutterDiv.style.top = top - 2 + "px";
-              gutterDiv.style.height = height + 4 + "px";
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
             }
+            placeBand(gutterDiv, el, lastEl);
             selectedAnnoteEl = annoteEl;
           }
         };
@@ -753,7 +740,10 @@ if (tag1 &gt;= TAG_CON &amp;&amp; tag2 &gt;= TAG_CON) {
     }
   });
   </script>
-<nav class="page-navigation">
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+<nav class="page-navigation" aria-label="Page">
   <div class="nav-page nav-page-previous">
       <a href="./03-examples-and-primitives.html" class="pagination-link" aria-label="Building Primitives and Programs: Canonical Examples">
         <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text"><span class="chapter-number">3</span>&nbsp; <span class="chapter-title">Building Primitives and Programs: Canonical Examples</span></span>
