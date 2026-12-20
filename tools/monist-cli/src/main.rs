@@ -1,12 +1,14 @@
 use clap::{Parser as ClapParser, Subcommand};
 use colored::*;
-use monist_core::ast::{Atomic, Formula, FormulaArena, Var};
-use monist_core::graph::{GraphArena, extract_constraints_aux};
+use monist_core::ast::FormulaArena;
+use monist_core::budget::ResourceBudget;
+use monist_core::graph::{EvalConfig, GraphArena};
 use monist_core::smt::export_smt_lib;
 use monist_parser::parser::Parser;
+use monist_seq::itp::ReplSession;
 use rustyline::error::ReadlineError;
 use rustyline::{DefaultEditor, Result as RlResult};
-use monist_seq::itp::ReplSession;
+use std::io::{BufRead, IsTerminal};
 
 mod demos;
 
@@ -232,27 +234,52 @@ fn main() -> RlResult<()> {
 }
 
 fn run_repl() -> RlResult<()> {
-    eprintln!("{}", "Welcome to Monist Engine REPL.".cyan().bold());
-    eprintln!("Type 'help' for a list of commands, or 'exit' to quit.");
+    let mut session = ReplSession::new();
+
+    if !std::io::stdin().is_terminal() {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            match line {
+                Ok(l) => {
+                    if process_repl_command(&l, &mut session) {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    eprintln!("Error: {:?}", err);
+                    break;
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    println!("{}", "Welcome to Monist Engine REPL.".cyan().bold());
+    println!("Type 'help' for a list of commands, or 'exit' to quit.");
 
     let mut rl = DefaultEditor::new()?;
     let _ = rl.load_history("history.txt");
 
-    let mut session = ReplSession::new();
-
     loop {
-        let readline = rl.readline("monist> ");
+        let prompt = if session.active_state.is_some() {
+            "ITP> "
+        } else {
+            "monist> "
+        };
+        let readline = rl.readline(prompt);
         match readline {
             Ok(line) => {
                 let _ = rl.add_history_entry(line.as_str());
-                process_repl_command(&line, &mut session);
+                if process_repl_command(&line, &mut session) {
+                    break;
+                }
             }
             Err(ReadlineError::Interrupted) => {
-                eprintln!("CTRL-C");
+                println!("CTRL-C");
                 break;
             }
             Err(ReadlineError::Eof) => {
-                eprintln!("CTRL-D");
+                println!("CTRL-D");
                 break;
             }
             Err(err) => {
@@ -266,464 +293,518 @@ fn run_repl() -> RlResult<()> {
     Ok(())
 }
 
-fn process_repl_command(input: &str, session: &mut ReplSession) {
+/// Returns `true` if the REPL should exit.
+fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
     let parts: Vec<&str> = input.trim().split_whitespace().collect();
     if parts.is_empty() {
-        return;
+        return false;
     }
 
     match parts[0] {
         "help" => {
-            eprintln!("{}", "Logical Operators Syntax:".green().bold());
-            eprintln!("  -> | →                        - Implication");
-            eprintln!("  <->                           - IFF (If and only if)");
-            eprintln!("  forall | ∀                    - Universal Quantifier");
-            eprintln!("  exists | ∃                    - Existential Quantifier");
-            eprintln!("  /\\ | & | ∧                    - Conjunction (AND)");
-            eprintln!("  \\/ | ∨                        - Disjunction (OR)");
-            eprintln!("  ~ | ¬                         - Negation (NOT)");
-            eprintln!("  e | in | ∈                    - Set Membership (e.g., x e y)");
-            eprintln!("  <                             - Typestate Inequality (e.g., x < y)");
-            eprintln!("  {{x | P(x)}}                    - Set Comprehension");
-            
-            eprintln!("\n{}", "Session & Proof Management:".green().bold());
-            eprintln!("  help                          - Show this help message");
-            eprintln!("  exit | quit                   - Exit the REPL");
-            eprintln!("  save_session <file>           - Save current session to a JSON file");
-            eprintln!("  load_session <file>           - Load a session from a JSON file");
-            eprintln!("  theorem <name> <formula>      - Set a new goal to prove");
-            eprintln!("  show_goal                     - Show the current goal state");
-            eprintln!("  qed                           - Finish proof");
-            eprintln!("  abort                         - Abort current proof");
-            
-            eprintln!("\n{}", "Global Commands:".green().bold());
-            eprintln!("  eval <formula>                - Evaluate a formula");
-            eprintln!("  check_strat <formula>         - Run Bellman-Ford on raw geometry");
-            eprintln!("  assume <name> <formula>       - Add a named axiom");
-            eprintln!("  deff <name>(<args>) := <form> - Define a macro");
+            println!("{}", "Logical Operators Syntax:".green().bold());
+            println!("  -> | →                        - Implication");
+            println!("  <-> | ↔                       - IFF (If and only if)");
+            println!("  forall | ∀                    - Universal Quantifier (. or ,)");
+            println!("  exists | ∃                    - Existential Quantifier (. or ,)");
+            println!("  /\\ | & | ∧                    - Conjunction (AND)");
+            println!("  \\/ | ∨                        - Disjunction (OR)");
+            println!("  ~ | ¬                         - Negation (NOT)");
+            println!("  e | in | ∈                    - Set Membership (e.g., x in y)");
+            println!("  subset | ⊆                    - Set Inclusion (e.g., A subset B)");
+            println!("  <                             - Typestate Inequality (e.g., x < y)");
+            println!("  {{x | P}} / {{a, b}}             - Comprehension / Finite Set Literal");
+            println!("  QPair(p, x, y), QProj1/2      - Quine Flat Ordered Pair");
 
-            eprintln!("\n{}", "Logical Tactics:".green().bold());
-            eprintln!("  intro [name]                  - Introduce a hypothesis or variable");
-            eprintln!("  exact <name>                  - Close goal if it matches hypothesis exactly");
-            eprintln!("  apply <name>                  - Apply a theorem/hypothesis");
-            eprintln!("  split                         - Split a conjunction goal into two");
-            eprintln!("  left                          - Prove left side of a disjunction");
-            eprintln!("  right                         - Prove right side of a disjunction");
-            eprintln!("  destruct <name> [n1] [n2]     - Break down a hypothesis");
-            eprintln!("  cut <formula>                 - Introduce a formula as a sub-goal");
-            eprintln!("  have <name> <formula>         - Prove a sub-goal and add to context");
-            eprintln!("  focus_hyp <name>              - Pull a hypothesis to top of context");
-            eprintln!("  defer                         - Skip current goal to back of queue");
-            
-            eprintln!("\n{}", "Topological Tactics:".green().bold());
-            eprintln!("  stratify                      - Weak stratification topological check");
-            eprintln!("  refl                          - DAG topological equivalence check");
-            eprintln!("  schonfinkel                   - SKI combinator extraction");
-            eprintln!("  step [formula]                - Execute geometric evaluation on target or formula");
-            
-            // Mocked / WIP tactics:
-            // eprintln!("\n{}", "WIP Tactics:".yellow().bold());
-            // eprintln!("  simp                          - Simplify current goal");
-            // eprintln!("  rw <formula>                  - Rewrite target");
-            // eprintln!("  elevate <name>                - T-Functor elevation");
-            // eprintln!("  collapse_loop                 - Contract SCC topologies");
-            // eprintln!("  sc_cut <formula>              - Quarantine sub-goal in Strongly Cantorian boundary");
+            println!("\n{}", "Session & Proof Management:".green().bold());
+            println!("  help                          - Show this help message");
+            println!("  exit | quit                   - Exit the REPL");
+            println!("  save_session <file>           - Save current session to a JSON file");
+            println!("  load_session <file>           - Load a session from a JSON file");
+            println!("  theorem <name> <formula>      - Set a new goal to prove");
+            println!("  show_goal                     - Show the current goal state");
+            println!("  qed                           - Finish proof and register theorem");
+            println!("  abort                         - Abort current proof");
+
+            println!("\n{}", "Global Commands:".green().bold());
+            println!("  eval <formula>                - Evaluate formula topology (default SC config)");
+            println!("  eval_strict <formula>         - Evaluate under strict pure Quine NF");
+            println!("  check_strat <formula>         - Run certified stratification check");
+            println!("  assume <name> <formula>       - Add a named axiom");
+            println!("  deff <name>(<args>) := <form> - Define a verified stratifiable macro");
+
+            println!("\n{}", "Proof Tactics (20):".green().bold());
+            println!("  intro [name]                  - Introduce implication premise or universal var");
+            println!("  exact <name>                  - Close goal if it matches hypothesis (alpha-eq)");
+            println!("  apply <name>                  - Backward chaining on implication");
+            println!("  split                         - Split conjunction goal into subgoals");
+            println!("  left / right                  - Prove left/right branch of disjunction");
+            println!("  destruct <name> [n1] [n2]     - Deconstruct conjunction/disjunction hypothesis");
+            println!("  rw | rewrite <name>           - Rewrite target using equality hypothesis");
+            println!("  refl                          - Sound congruence closure on positive ctx equalities");
+            println!("  simp                          - Normalize negations in target and context");
+            println!("  have <name> <formula>         - Assert intermediate lemma");
+            println!("  cut <formula>                 - Topologically-gated cut (intercepts collisions)");
+            println!("  focus_hyp <name>              - Pull hypothesis to top of context");
+            println!("  defer                         - Rotate current goal to back of queue");
+            println!("  stratify                      - Verify weak stratification (closes admissibility goals)");
+            println!("  elevate [var]                 - Apply Forster T-functor shift (x ↦ x_iota)");
+            println!("  collapse_loop                 - Soundly contract positive ctx equality SCCs");
+            println!("  sc_cut <var>                  - Register Strongly Cantorian constant in bedrock");
+            println!("  schonfinkel                   - Compile target to SKI combinator term");
+            println!("  step [formula]                - Execute geometric trace on target or formula");
         }
         "theorem" => {
             if parts.len() < 3 {
-                eprintln!("{}", "Usage: theorem <name> <formula>".red());
-                return;
+                println!("{}", "Usage: theorem <name> <formula>".red());
+                return false;
             }
             let name = parts[1].to_string();
             let formula = parts[2..].join(" ");
-            let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
+            let mut parser = Parser::with_macros(
+                &formula,
+                &mut session.arena,
+                Some(&session.macros),
+                ResourceBudget::default(),
+            );
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
-            session.start_proof(name, root_idx);
-            eprintln!("[Goal Set] 1 unproven target.");
+            session.start_proof(name.clone(), root_idx);
+            println!("Starting proof of {}", name);
             show_goal(session);
         }
         "show_goal" => {
             show_goal(session);
         }
-        "qed" => {
-            if let Some(state) = &session.active_state {
-                if state.goals.is_empty() {
-                    eprintln!("Proof accepted.");
-                } else {
-                    eprintln!("There are still unproven goals.");
-                }
-            } else {
-                eprintln!("No active proof.");
-            }
-        }
+        "qed" => match session.finish_proof() {
+            Ok(name) => println!("Proof accepted. Theorem '{}' registered.", name),
+            Err(e) => println!("{}: {}", "Error".red(), e),
+        },
         "abort" => {
-            session.active_state = None;
-            eprintln!("Proof aborted.");
+            session.abort_proof();
+            println!("Proof aborted.");
         }
         "quit" | "exit" => {
-            std::process::exit(0);
+            return true;
         }
         "save_session" => {
             if parts.len() < 2 {
-                eprintln!("{}", "Usage: save_session <file>".red());
-                return;
+                println!("{}", "Usage: save_session <file>".red());
+                return false;
             }
             let filename = parts[1];
             match serde_json::to_string_pretty(session) {
                 Ok(json) => {
                     if let Err(e) = std::fs::write(filename, json) {
-                        eprintln!("{}: {}", "Failed to save session".red(), e);
+                        println!("{}: {}", "Failed to save session".red(), e);
                     } else {
-                        eprintln!("Session saved to {}", filename.green());
+                        println!("Session saved to {}", filename.green());
                     }
                 }
-                Err(e) => eprintln!("{}: {}", "Failed to serialize session".red(), e),
+                Err(e) => println!("{}: {}", "Failed to serialize session".red(), e),
             }
         }
         "load_session" => {
             if parts.len() < 2 {
-                eprintln!("{}", "Usage: load_session <file>".red());
-                return;
+                println!("{}", "Usage: load_session <file>".red());
+                return false;
             }
             let filename = parts[1];
             match std::fs::read_to_string(filename) {
                 Ok(json) => match serde_json::from_str(&json) {
                     Ok(loaded_session) => {
                         *session = loaded_session;
-                        eprintln!("Session loaded from {}", filename.green());
+                        println!("Session loaded from {}", filename.green());
+                        if session.active_state.is_some() {
+                            show_goal(session);
+                        }
                     }
-                    Err(e) => eprintln!("{}: {}", "Failed to deserialize session".red(), e),
+                    Err(e) => println!("{}: {}", "Failed to deserialize session".red(), e),
                 },
-                Err(e) => eprintln!("{}: {}", "Failed to load session".red(), e),
+                Err(e) => println!("{}: {}", "Failed to load session".red(), e),
             }
         }
         "assume" => {
             if parts.len() < 3 {
-                eprintln!("{}", "Usage: assume <name> <formula>".red());
-                return;
+                println!("{}", "Usage: assume <name> <formula>".red());
+                return false;
             }
             let name = parts[1].to_string();
             let formula = parts[2..].join(" ");
-            let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
+            let mut parser = Parser::with_macros(
+                &formula,
+                &mut session.arena,
+                Some(&session.macros),
+                ResourceBudget::default(),
+            );
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
             session.theorems.push((name.clone(), root_idx));
-            eprintln!("Assumed: {}", name.cyan());
+            println!("Axiom {} added.", name.cyan());
         }
-        "eval" => {
+        "eval" | "eval_strict" => {
             if parts.len() < 2 {
-                eprintln!("{}", "Usage: eval <formula>".red());
-                return;
+                println!("Usage: {} <formula>", parts[0]);
+                return false;
             }
             let formula = parts[1..].join(" ");
-            let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
+            let cfg = if parts[0] == "eval_strict" {
+                EvalConfig::strict()
+            } else {
+                session.eval_config.clone()
+            };
+            let mut parser = Parser::with_macros(
+                &formula,
+                &mut session.arena,
+                Some(&session.macros),
+                ResourceBudget::default(),
+            );
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
             let mut graph = match GraphArena::from_formula(
                 &session.arena,
                 root_idx,
-                &monist_core::graph::EvalConfig::default(),
-                &monist_core::budget::ResourceBudget::default(),
+                &cfg,
+                &ResourceBudget::default(),
             ) {
                 Ok(g) => g,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
             graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
-                Ok((_, _, _, _)) => eprintln!("{}", "Stratification successful.".green()),
-                Err(e) => eprintln!("{}: {}", "Error".red(), e),
+                Ok((_, _, _, _)) => println!("{}", "Stratification successful.".green()),
+                Err(e) => println!("{}: {}", "Error".red(), e),
             }
         }
         "step" => {
             if parts.len() == 1 {
                 if let Err(e) = session.tactic_step() {
-                    eprintln!("{}: {}", "Error".red(), e);
+                    println!("{}: {}", "Error".red(), e);
                 } else {
                     show_goal(session);
                 }
             } else {
                 let formula = parts[1..].join(" ");
-                let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
+                let mut parser = Parser::with_macros(
+                    &formula,
+                    &mut session.arena,
+                    Some(&session.macros),
+                    ResourceBudget::default(),
+                );
                 let root_idx = match parser.parse_formula() {
                     Ok(idx) => idx,
                     Err(e) => {
-                        eprintln!("{}: {}", "Error".red(), e);
-                        return;
+                        println!("{}: {}", "Error".red(), e);
+                        return false;
                     }
                 };
-                let constraints = extract_constraints_aux(&session.arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-                let mut graph = GraphArena::from_constraints(&constraints);
-                eprintln!("{}", "--- Extracting Constraints ---".yellow());
-                for c in &constraints { eprintln!("{:?}", c); }
-                eprintln!("{}", "--- Graph Nodes ---".yellow());
-                for i in 0..graph.vars.len() { eprintln!("Node {}", i); }
-                eprintln!("{}", "--- Graph Edges ---".yellow());
-                for e in &graph.edges {
-                    if e.2 < 0 { eprintln!("Edge {} -> {} weight {}", e.0, e.1, e.2.to_string().red()); } 
-                    else { eprintln!("Edge {} -> {} weight {}", e.0, e.1, e.2); }
+                let mut graph = match GraphArena::from_formula(
+                    &session.arena,
+                    root_idx,
+                    &session.eval_config,
+                    &ResourceBudget::default(),
+                ) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        println!("{}: {}", "Error".red(), e);
+                        return false;
+                    }
+                };
+                println!("{}", "--- Graph Nodes ---".yellow());
+                for (i, sv) in graph.vars.iter().enumerate() {
+                    println!("Node {}: {:?}", i, sv);
                 }
-                eprintln!("{}", "--- Collapsing SCC ---".yellow());
+                println!("{}", "--- Graph Edges ---".yellow());
+                for e in &graph.edges {
+                    if e.2 < 0 {
+                        println!("Edge {} -> {} weight {}", e.0, e.1, e.2.to_string().red());
+                    } else {
+                        println!("Edge {} -> {} weight {}", e.0, e.1, e.2);
+                    }
+                }
+                println!("{}", "--- Running Certified Solver ---".yellow());
                 graph.collapse_scc_0_weight();
-                eprintln!("{}", "--- Running Bellman-Ford ---".yellow());
                 match graph.evaluate_topology() {
-                    Ok((_, _, _, _)) => eprintln!("{}", "Stratification successful.".green()),
-                    Err(e) => eprintln!("{}: {}", "Error".red(), e),
+                    Ok((_, _, _, _)) => println!("{}", "Stratification successful.".green()),
+                    Err(e) => println!("{}: {}", "Error".red(), e),
                 }
             }
         }
         "intro" => {
             let name = parts.get(1).cloned().unwrap_or("H").to_string();
-            if let Err(e) = session.tactic_intro(name) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_intro(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "exact" => {
-            let name = parts.get(1).cloned().unwrap_or("").to_string();
-            if let Err(e) = session.tactic_exact(&name) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            let name = parts.get(1).cloned().unwrap_or("");
+            if let Err(e) = session.tactic_exact(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "apply" => {
-            let name = parts.get(1).cloned().unwrap_or("").to_string();
-            if let Err(e) = session.tactic_apply(&name) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            let name = parts.get(1).cloned().unwrap_or("");
+            if let Err(e) = session.tactic_apply(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "split" => {
-            if let Err(e) = session.tactic_split() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_split() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "left" => {
-            if let Err(e) = session.tactic_left() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_left() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "right" => {
-            if let Err(e) = session.tactic_right() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_right() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "destruct" => {
-            let name = parts.get(1).cloned().unwrap_or("").to_string();
+            let name = parts.get(1).cloned().unwrap_or("");
             let n1 = parts.get(2).cloned().unwrap_or("").to_string();
             let n2 = parts.get(3).cloned().unwrap_or("").to_string();
-            if let Err(e) = session.tactic_destruct(&name, n1, n2) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_destruct(name, n1, n2) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "cut" => {
             let formula = parts[1..].join(" ");
-            if let Err(e) = session.tactic_cut(&formula) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_cut(&formula) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "stratify" => {
-            if let Err(e) = session.tactic_stratify() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_stratify() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "refl" => {
-            if let Err(e) = session.tactic_refl() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_refl() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "have" => {
             if parts.len() < 3 {
-                eprintln!("{}", "Usage: have <name> <formula>".red());
-                return;
+                println!("{}", "Usage: have <name> <formula>".red());
+                return false;
             }
-            let name = parts[1].to_string();
+            let name = parts[1];
             let formula = parts[2..].join(" ");
-            if let Err(e) = session.tactic_have(&name, &formula) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_have(name, &formula) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
-        "schonfinkel" => {
-            if let Err(e) = session.tactic_schonfinkel() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
-        }
+        "schonfinkel" => match session.tactic_schonfinkel() {
+            Ok(comb) => {
+                println!("SKI Combinator: {}", comb);
+                show_goal(session);
+            }
+            Err(e) => println!("{}: {}", "Error".red(), e),
+        },
         "simp" => {
-            if let Err(e) = session.tactic_simp() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_simp() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
-        "rw" => {
-            let formula = parts[1..].join(" ");
-            if let Err(e) = session.tactic_rw(&formula) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+        "rw" | "rewrite" => {
+            let name = parts.get(1).cloned().unwrap_or("");
+            if let Err(e) = session.tactic_rw(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "focus_hyp" => {
-            let name = parts.get(1).cloned().unwrap_or("").to_string();
-            if let Err(e) = session.tactic_focus_hyp(&name) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            let name = parts.get(1).cloned().unwrap_or("");
+            if let Err(e) = session.tactic_focus_hyp(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "defer" => {
-            if let Err(e) = session.tactic_defer() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_defer() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "elevate" => {
-            let name = parts.get(1).cloned().unwrap_or("").to_string();
-            if let Err(e) = session.tactic_elevate(&name) { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            let name = parts.get(1).cloned().unwrap_or("");
+            if let Err(e) = session.tactic_elevate(name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
         }
         "collapse_loop" => {
-            if let Err(e) = session.tactic_collapse_loop() { eprintln!("{}: {}", "Error".red(), e); } else { show_goal(session); }
+            if let Err(e) = session.tactic_collapse_loop() {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                show_goal(session);
+            }
+        }
+        "sc_cut" => {
+            let var_name = parts.get(1).cloned().unwrap_or("x");
+            if let Err(e) = session.tactic_sc_cut(var_name) {
+                println!("{}: {}", "Error".red(), e);
+            } else {
+                println!("SC bedrock constant '{}' registered.", var_name);
+                show_goal(session);
+            }
         }
         "deff" => {
-            if parts.len() < 3 || !parts.contains(&":=") {
-                eprintln!("{}", "Usage: deff <name>(<args>) := <formula>".red());
-                return;
-            }
-            let eq_idx = parts.iter().position(|&x| x == ":=").unwrap();
+            let eq_idx = match parts.iter().position(|&x| x == ":=") {
+                Some(i) if i >= 2 && i + 1 < parts.len() => i,
+                _ => {
+                    println!("{}", "Usage: deff <name>(<args>) := <formula>".red());
+                    return false;
+                }
+            };
             let raw_sig = parts[1..eq_idx].join(" ");
             let formula_str = parts[eq_idx + 1..].join(" ");
             let name;
             let mut params = Vec::new();
-            if raw_sig.contains('(') && raw_sig.contains(')') {
-                let sig_str = raw_sig.replace(" ", "");
-                let op = sig_str.find('(').unwrap();
-                let cp = sig_str.find(')').unwrap();
-                name = sig_str[..op].to_string();
-                let params_str = &sig_str[op + 1..cp];
-                if !params_str.is_empty() {
-                    params = params_str.split(',').map(|s| s.to_string()).collect();
+            let sig_str = raw_sig.replace(' ', "");
+            if let (Some(op), Some(cp)) = (sig_str.find('('), sig_str.find(')')) {
+                if op < cp {
+                    name = sig_str[..op].to_string();
+                    let params_str = &sig_str[op + 1..cp];
+                    if !params_str.is_empty() {
+                        params = params_str.split(',').map(|s| s.to_string()).collect();
+                    }
+                } else {
+                    println!("{}", "Error: malformed macro signature parentheses.".red());
+                    return false;
                 }
             } else {
-                let tokens: Vec<&str> = parts[1..eq_idx].iter().cloned().filter(|s| !s.is_empty()).collect();
+                let tokens: Vec<&str> = parts[1..eq_idx]
+                    .iter()
+                    .cloned()
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 if tokens.is_empty() {
-                    name = "macro".to_string();
-                } else {
-                    name = tokens[0].to_string();
-                    params = tokens[1..].iter().map(|s| s.to_string()).collect();
+                    println!("{}", "Usage: deff <name>(<args>) := <formula>".red());
+                    return false;
                 }
+                name = tokens[0].to_string();
+                params = tokens[1..].iter().map(|s| s.to_string()).collect();
+            }
+            if name.is_empty() {
+                println!("{}", "Usage: deff <name>(<args>) := <formula>".red());
+                return false;
             }
             if let Err(e) = session.define_macro(name.clone(), params, &formula_str) {
-                eprintln!("{}: {}", "Error".red(), e);
+                println!("{}: {}", "Error".red(), e);
             } else {
-                eprintln!("Macro {} defined and SCC flattened.", name.cyan());
+                println!("Macro {} defined (stratification verified).", name.cyan());
             }
         }
         "check_strat" => {
             if parts.len() < 2 {
-                eprintln!("{}", "Usage: check_strat <formula>".red());
-                return;
+                println!("{}", "Usage: check_strat <formula>".red());
+                return false;
             }
             let formula = parts[1..].join(" ");
-            let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
+            let mut parser = Parser::with_macros(
+                &formula,
+                &mut session.arena,
+                Some(&session.macros),
+                ResourceBudget::default(),
+            );
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
             let mut graph = match GraphArena::from_formula(
                 &session.arena,
                 root_idx,
-                &monist_core::graph::EvalConfig::default(),
-                &monist_core::budget::ResourceBudget::default(),
+                &session.eval_config,
+                &ResourceBudget::default(),
             ) {
                 Ok(g) => g,
                 Err(e) => {
-                    eprintln!("{}: {}", "Error".red(), e);
-                    return;
+                    println!("{}: {}", "Error".red(), e);
+                    return false;
                 }
             };
             graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
-                Ok((_, _, _, _)) => eprintln!("{}", "Stratification successful. Topologically sound.".green()),
-                Err(e) => eprintln!("{}: {}", "Error: Negative-weight cycle detected".red(), e),
+                Ok((_, _, _, _)) => {
+                    println!("{}", "Stratification successful. Topologically sound.".green())
+                }
+                Err(e) => println!("{}: {}", "Error: Negative-weight cycle detected".red(), e),
             }
         }
         _ => {
-            eprintln!("{}: Unknown command '{}'", "Error".red(), parts[0]);
+            println!("{}: Unknown command '{}'", "Error".red(), parts[0]);
         }
     }
-}
-
-fn format_formula(arena: &FormulaArena, idx: usize, show_tags: bool) -> String {
-    let formula = match arena.get(idx) {
-        Some(f) => f,
-        None => return format!("<?{}>", idx),
-    };
-    match formula {
-        Formula::Atom(Atomic::Eq(v1, v2)) => format!(
-            "{} = {}",
-            format_var(v1, show_tags),
-            format_var(v2, show_tags)
-        ),
-        Formula::Atom(Atomic::Mem(v1, v2)) => format!(
-            "{} e {}",
-            format_var(v1, show_tags),
-            format_var(v2, show_tags)
-        ),
-        Formula::Atom(a) => format!("{:?}", a),
-        Formula::Neg(i) => format!("~{}", format_formula(arena, *i, show_tags)),
-        Formula::Conj(l, r) => format!(
-            "({} /\\ {})",
-            format_formula(arena, *l, show_tags),
-            format_formula(arena, *r, show_tags)
-        ),
-        Formula::Disj(l, r) => format!(
-            "({} \\/ {})",
-            format_formula(arena, *l, show_tags),
-            format_formula(arena, *r, show_tags)
-        ),
-        Formula::Impl(l, r) => format!(
-            "({} -> {})",
-            format_formula(arena, *l, show_tags),
-            format_formula(arena, *r, show_tags)
-        ),
-        Formula::Univ(_, var, inner) => format!(
-            "forall {}. {}",
-            var,
-            format_formula(arena, *inner, show_tags)
-        ),
-        Formula::Exist(_, var, inner) => format!(
-            "exists {}. {}",
-            var,
-            format_formula(arena, *inner, show_tags)
-        ),
-        Formula::Comp(_, var, inner) => format!(
-            "{{ {} | {} }}",
-            var,
-            format_formula(arena, *inner, show_tags)
-        ),
-    }
-}
-
-fn format_var(v: &Var, show_tags: bool) -> String {
-    match v {
-        Var::Free(name) => {
-            if !show_tags && name.contains('@') {
-                name.split('@').next().unwrap_or(name).to_string()
-            } else {
-                name.clone()
-            }
-        }
-        Var::Bound(idx) => {
-            if show_tags {
-                format!("^{}", idx)
-            } else {
-                format!("v{}", idx)
-            }
-        }
-    }
+    false
 }
 
 fn show_goal(session: &ReplSession) {
     if let Some(state) = &session.active_state {
         if let Some(goal) = state.goals.first() {
-            eprintln!("{}", "--- Context ---".yellow());
+            println!("{}", "--- Context ---".yellow());
             for hyp in goal.ctx.iter() {
-                eprintln!(
-                    "{}: {}",
-                    hyp.0,
-                    format_formula(&session.arena, hyp.1, false)
-                );
+                println!("{}: {}", hyp.0, session.format_formula(hyp.1));
             }
-            eprintln!("{}", "--- Target ---".yellow());
-            eprintln!(
-                "{}",
-                format_formula(&session.arena, goal.target, false)
-                    .cyan()
-                    .bold()
-            );
+            println!("{}", "--- Target ---".yellow());
+            println!("{}", session.format_formula(goal.target).cyan().bold());
         } else {
-            eprintln!("No active goals.");
+            println!("No more goals. Proof complete! Type 'qed' to finish.");
         }
     } else {
-        eprintln!("No active proof.");
+        println!("No active proof.");
     }
 }

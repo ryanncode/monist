@@ -230,13 +230,50 @@ for entry in "${corpus[@]}"; do
     fi
 done
 
+echo ""
+echo "================================================================================"
+echo "  4. Cross-Repo ITP Transcript Parity (Rust monist-cli repl vs Lean parse-strat)"
+echo "================================================================================"
+
+itp_tests=(
+    "test_burali_forti.txt|Proof accepted. Theorem 'Burali_Forti_Paradox_Lt' registered."
+    "test_cut_collision.txt|Extensionality Collision!"
+    "test_cut_focus_defer.txt|Stratification successful."
+    "test_distributivity_lr.txt|Proof accepted. Theorem 'Distributivity_LR' registered."
+    "test_kuratowski_bounds.txt|Stratification successful."
+    "test_q_injective.txt|Stratification successful."
+    "test_sc_stability.txt|Stratification successful."
+    "test_strategic_cut.txt|Proof accepted. Theorem 'Union_Addition' registered."
+    "test_strict_subset_asym.txt|Proof accepted. Theorem 'Strict_Sub_Asym' registered."
+    "test_subset_transitivity.txt|Proof accepted. Theorem 'Subset_Trans' registered."
+    "test_tactic_mockups.txt|Proof accepted. Theorem 'Test_Have' registered."
+)
+
+itp_pass=0
+itp_total=${#itp_tests[@]}
+
+for entry in "${itp_tests[@]}"; do
+    IFS='|' read -r fname expected_str <<< "$entry"
+    fpath="$LEAN_DIR/Tests/$fname"
+    rust_out=$("$CLI_BIN" repl < "$fpath" 2>&1 || true)
+    lean_out=$("$LEAN_BIN" < "$fpath" 2>&1 || true)
+    if echo "$rust_out" | grep -Fq "$expected_str" && echo "$lean_out" | grep -Fq "$expected_str"; then
+        printf "[PASS] %-34s (Rust + Lean parity)\n" "$fname"
+        itp_pass=$((itp_pass + 1))
+    else
+        printf "[FAIL] %-34s (missing '%s')\n" "$fname" "$expected_str"
+        failures=$((failures + 1))
+    fi
+done
+
 echo "================================================================================"
 printf "SMT Blocks Certified:   %d/%d\n" "$block_pass" "$block_total"
 printf "Parity Corpus Verified: %d/%d\n" "$corpus_pass" "$corpus_total"
+printf "ITP Transcripts Paired: %d/%d\n" "$itp_pass" "$itp_total"
 echo "================================================================================"
 
 if [ "$failures" -ne 0 ]; then
     echo "Differential verification FAILED with $failures error(s)."
     exit 1
 fi
-echo "All differential equivalence and tamper checks PASSED."
+echo "All differential equivalence, tamper, and ITP parity checks PASSED."

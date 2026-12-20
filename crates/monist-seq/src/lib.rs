@@ -57,9 +57,17 @@ mod tests {
     #[test]
     fn test_itp_stratify_tactic() {
         let mut session = ReplSession::new();
+        // General proposition `x in y` is stratifiable, so stratify succeeds without closing the proof goal.
         let x_in_y = session.arena.add(Formula::Atom(Atomic::Mem(Var::Free("x".to_string()), Var::Free("y".to_string()))));
-        session.start_proof("strat_test".to_string(), x_in_y);
-        session.tactic_stratify().expect("stratify should close stratifiable goal");
+        session.start_proof("strat_check".to_string(), x_in_y);
+        session.tactic_stratify().expect("stratify should certify stratifiable formula");
+        assert_eq!(session.active_state.as_ref().unwrap().goals.len(), 1);
+
+        // Comprehension admissibility goal `{x | x = x}` closes cleanly via stratify.
+        let eq_b = session.arena.add(Formula::Atom(Atomic::Eq(Var::Bound(0), Var::Bound(0))));
+        let comp = session.arena.add(Formula::Comp(1, "x".to_string(), eq_b));
+        session.start_proof("strat_comp".to_string(), comp);
+        session.tactic_stratify().expect("stratify should close valid comprehension admissibility goal");
         assert_eq!(session.active_state.as_ref().unwrap().goals.len(), 0);
     }
 
@@ -96,12 +104,15 @@ mod tests {
     fn test_itp_elevate_tactic() {
         let mut session = ReplSession::new();
         let eq_ab = session.arena.add(Formula::Atom(Atomic::Eq(Var::Free("x".to_string()), Var::Free("y".to_string()))));
-        
-        session.start_proof("test_elevate".to_string(), eq_ab);
-        session.tactic_elevate("x").expect("elevate should apply T-functor shift");
 
+        session.start_proof("test_elevate".to_string(), eq_ab);
+        session.tactic_elevate("x").expect("targeted elevate should shift x only");
         let target_str = session.format_formula(session.active_state.as_ref().unwrap().goals[0].target);
-        assert_eq!(target_str, "x_iota = y_iota");
+        assert_eq!(target_str, "x_iota = y");
+
+        session.tactic_elevate("").expect("untargeted elevate should shift all free vars");
+        let target_str2 = session.format_formula(session.active_state.as_ref().unwrap().goals[0].target);
+        assert_eq!(target_str2, "x_iota_iota = y_iota");
     }
 
     #[test]

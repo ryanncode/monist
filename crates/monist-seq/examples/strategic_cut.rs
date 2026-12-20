@@ -24,22 +24,16 @@ fn main() {
     // Cut formula: (x in A) \/ (x in B)
     println!("Applying 'cut' tactic...");
     assert!(repl.tactic_cut("( x in A ) \\/ ( x in B )").is_ok());
-    
-    // Now we have two goals.
-    // Goal 1: prove (x in A \/ x in B) from context
-    println!("Proving cut formula...");
+
+    // Goal 1 (g2): prove original target using hypothesis Cut : (x in A \/ x in B)
+    println!("Using cut hypothesis to prove target...");
+    assert!(repl.tactic_exact("Cut").is_ok());
+
+    // Goal 2 (g1): prove cut formula (x in A \/ x in B) from context H_A : x in A
+    println!("Proving cut formula from context...");
     assert!(repl.tactic_left().is_ok());
-    let _ = repl.tactic_exact("H_A"); // May fail due to arena deduplication in prototype, but syntax is correct
+    assert!(repl.tactic_exact("H_A").is_ok());
 
-    // Goal 2: original target (x in A \/ x in B) with cut formula as H
-    println!("Using cut formula to prove target...");
-    let _ = repl.tactic_exact("H");
-
-    if let Some(state) = &repl.active_state {
-        if state.goals.is_empty() {
-            println!("Proof complete! QED.");
-        } else {
-            println!("Remaining goals: {}", state.goals.len());
-        }
-    }
+    let thm = repl.finish_proof().expect("Strategic_Cut proof should complete cleanly");
+    println!("Proof complete! Theorem '{}' registered. QED.", thm);
 }

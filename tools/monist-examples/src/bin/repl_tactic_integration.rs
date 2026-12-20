@@ -80,20 +80,21 @@ fn main() {
     println!("[Initial Goal]");
     print_goal_state(&session);
 
-    println!("\n> elevate");
+    println!("\n> elevate x");
     session.tactic_elevate("x").expect("elevate failed");
     print_goal_state(&session);
     let target_str = session.format_formula(session.active_state.as_ref().unwrap().goals[0].target);
-    assert_eq!(target_str, "x_iota = y_iota");
-    println!("✓ T-functor shifted free variables into elevated stratum (x ↦ x_iota).\n");
+    assert_eq!(target_str, "x_iota = y");
+    println!("✓ T-functor selectively shifted target variable into elevated stratum (x ↦ x_iota).\n");
 
     // ------------------------------------------------------------
     // TEST 4: 0-Weight SCC Loop Contraction (`tactic_collapse_loop`)
     // ------------------------------------------------------------
     println!("--- TEST 4: 0-Weight Loop Contraction (tactic_collapse_loop) ---");
-    let mut parser = Parser::new("(x = y) /\\ (y = x)", &mut session.arena, ResourceBudget::default());
+    let mut parser = Parser::new("(x = y) -> ((x = y) /\\ (y = x))", &mut session.arena, ResourceBudget::default());
     let target_loop = parser.parse_formula().unwrap();
     session.start_proof("Proof_Collapse".to_string(), target_loop);
+    session.tactic_intro("H_eq".to_string()).expect("intro H_eq failed");
 
     println!("[Initial Goal]");
     print_goal_state(&session);
@@ -102,7 +103,8 @@ fn main() {
     session.tactic_collapse_loop().expect("collapse_loop failed");
     print_goal_state(&session);
     let target_str = session.format_formula(session.active_state.as_ref().unwrap().goals[0].target);
-    println!("✓ 0-weight SCC loop contracted cyclic variables: {}\n", target_str);
+    assert_eq!(target_str, "(x = x ∧ x = x)");
+    println!("✓ 0-weight SCC loop soundly contracted context-equivalent variables: {}\n", target_str);
 
     // ------------------------------------------------------------
     // TEST 5: Strongly Cantorian Bedrock Isolation (`tactic_sc_cut`)
