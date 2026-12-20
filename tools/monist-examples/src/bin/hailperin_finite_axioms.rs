@@ -94,8 +94,13 @@ fn main() {
     pb.finish_with_message("Hailperin Finite Basis Verification Complete!");
 
     println!("\n=== Hailperin Finite Basis SMT-LIB Verification Witness ===");
-    let clauses = monist_core::graph::extract_dnf_clauses(&arena_prod, prod_comp, 0, false, &budget, &mut 0);
-    let mut graph = GraphArena::from_constraints(&clauses[0]);
+    let mut graph = GraphArena::from_formula(
+        &arena_prod,
+        prod_comp,
+        &monist_core::graph::EvalConfig::default(),
+        &budget,
+    )
+    .unwrap();
     if let Ok((depths, actions, _, _)) = graph.evaluate_topology() {
         println!("{}", export_smt_lib(&graph, "hailperin_cartesian_product", None, &actions, Some(&depths)));
     }

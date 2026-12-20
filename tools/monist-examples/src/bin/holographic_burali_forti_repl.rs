@@ -22,7 +22,7 @@ impl Session {
 
     fn eval_graph(&mut self, formula: &str, test_name: &str) {
         let mut parser = Parser::new(formula, &mut self.arena, monist_core::budget::ResourceBudget::default());
-        let root_idx = parser.parse_formula();
+        let root_idx = parser.parse_formula().unwrap();
 
         let constraints = extract_constraints_aux(&self.arena, root_idx, 0, true, &monist_core::budget::ResourceBudget::default(), &mut 0);
         self.graph = GraphArena::from_constraints(&constraints);

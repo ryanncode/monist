@@ -11,7 +11,7 @@ fn main() {
     println!("Theorem: {}", formula);
 
     let mut parser = Parser::new(formula, &mut repl.arena, budget);
-    let target = parser.parse_formula();
+    let target = parser.parse_formula().unwrap();
     println!("Parsed target index: {}", target);
     println!("Target formula: {:?}", repl.arena.get(target));
     println!("Target formula: {:?}", repl.arena.get(target));

@@ -1,10 +1,62 @@
 use crate::ast::{Atomic, Formula, FormulaArena, Var};
+use crate::budget::{CoreError, ResourceBudget};
 use crate::eval::ExecutionLimits;
-use crate::budget::ResourceBudget;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ScopedVar(pub Var, pub usize);
+
+/// Configuration controlling Strongly Cantorian (SC) constant neutralization.
+/// Mirrors `EvalConfig` in `nf-sketches/nf-validate/NfValidate.lean` 1-to-1:
+/// - `EvalConfig::strict()`: pure Quine weak stratification (no SC exemptions).
+/// - `EvalConfig::default()`: pre-registers Universal Set constant `"V"` strictly
+///   outside comprehensions (`in_comp == false`). Undeclared variables (`x in x`)
+///   and all comprehension interiors (`{x | ...}`) remain strictly stratified.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EvalConfig {
+    pub enable_sc_bedrock: bool,
+    pub sc_constants: Vec<String>,
+}
+
+impl Default for EvalConfig {
+    fn default() -> Self {
+        Self {
+            enable_sc_bedrock: true,
+            sc_constants: vec!["V".to_string()],
+        }
+    }
+}
+
+impl EvalConfig {
+    pub fn strict() -> Self {
+        Self {
+            enable_sc_bedrock: false,
+            sc_constants: Vec::new(),
+        }
+    }
+
+    pub fn with_sc_constants<I, S>(constants: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            enable_sc_bedrock: true,
+            sc_constants: constants.into_iter().map(|s| s.into()).collect(),
+        }
+    }
+
+    pub fn is_sc_var(&self, v: &Var) -> bool {
+        match v {
+            Var::Free(s) => self.sc_constants.iter().any(|c| c == s),
+            Var::Bound(_) => false,
+        }
+    }
+
+    pub fn is_sc_neutralized(&self, in_comp: bool, x: &Var, y: &Var) -> bool {
+        self.enable_sc_bedrock && !in_comp && (self.is_sc_var(x) || self.is_sc_var(y))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Constraint {
@@ -12,6 +64,7 @@ pub struct Constraint {
     pub v2: ScopedVar,
     pub weight: i32,
     pub in_comp: bool,
+    pub directed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,265 +86,344 @@ impl From<Constraint> for Edge {
     }
 }
 
-pub fn extract_atom_constraints(
+/// Output of canonical, non-panicking constraint extraction.
+#[derive(Debug, Clone)]
+pub struct ExtractedGraph {
+    pub vars: Vec<ScopedVar>,
+    pub constraints: Vec<Constraint>,
+    pub sc_actions: Vec<String>,
+}
+
+fn var_name_plain(v: &Var) -> String {
+    match v {
+        Var::Free(s) => s.clone(),
+        Var::Bound(idx) => format!("b{}", idx),
+    }
+}
+
+pub fn extract_atom_constraints_with_sc(
     atomic: &Atomic,
-    depth: usize,
+    scope: usize,
     in_comp: bool,
-    edge_count: &mut usize,
-) -> Vec<Constraint> {
-    let mut constraints = Vec::new();
-    match atomic {
-        Atomic::Eq(x, y) => {
-            let sx = ScopedVar(x.clone(), depth);
-            let sy = ScopedVar(y.clone(), depth);
-            constraints.push(Constraint {
-                v1: sx.clone(),
-                v2: sy.clone(),
-                weight: 0,
-                in_comp,
-            });
-            constraints.push(Constraint {
-                v1: sy,
-                v2: sx,
-                weight: 0,
-                in_comp,
-            });
-            *edge_count += 2;
-        }
-        Atomic::Mem(x, y) => {
-            let sx = ScopedVar(x.clone(), depth);
-            let sy = ScopedVar(y.clone(), depth);
-            constraints.push(Constraint {
-                v1: sx.clone(),
-                v2: sy.clone(),
-                weight: 1,
-                in_comp,
-            });
-            constraints.push(Constraint {
-                v1: sy,
-                v2: sx,
-                weight: -1,
-                in_comp,
-            });
-            *edge_count += 2;
-        }
-        Atomic::Lt(x, y) => {
-            let sx = ScopedVar(x.clone(), depth);
-            let sy = ScopedVar(y.clone(), depth);
-            constraints.push(Constraint {
-                v1: sy.clone(),
-                v2: sx.clone(),
-                weight: -1,
-                in_comp,
-            });
-            *edge_count += 1;
-        }
-        Atomic::QPair(p, x, y) => {
-            let sp = ScopedVar(p.clone(), depth);
-            let sx = ScopedVar(x.clone(), depth);
-            let sy = ScopedVar(y.clone(), depth);
-            constraints.push(Constraint { v1: sp.clone(), v2: sx.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sx, v2: sp.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sp.clone(), v2: sy.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sy, v2: sp, weight: 0, in_comp });
-            *edge_count += 4;
-        }
-        Atomic::QProj1(x, p) => {
-            let sx = ScopedVar(x.clone(), depth);
-            let sp = ScopedVar(p.clone(), depth);
-            constraints.push(Constraint { v1: sx.clone(), v2: sp.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sp, v2: sx, weight: 0, in_comp });
-            *edge_count += 2;
-        }
-        Atomic::QProj2(y, p) => {
-            let sy = ScopedVar(y.clone(), depth);
-            let sp = ScopedVar(p.clone(), depth);
-            constraints.push(Constraint { v1: sy.clone(), v2: sp.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sp, v2: sy, weight: 0, in_comp });
-            *edge_count += 2;
-        }
-        Atomic::App(z, u, v) => {
-            let sz = ScopedVar(z.clone(), depth);
-            let su = ScopedVar(u.clone(), depth);
-            let sv = ScopedVar(v.clone(), depth);
-            constraints.push(Constraint { v1: sz.clone(), v2: sv.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sv, v2: sz.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sz.clone(), v2: su.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: su, v2: sz, weight: 0, in_comp });
-            *edge_count += 4;
-        }
-        Atomic::Lam(z, x, t) => {
-            let sz = ScopedVar(z.clone(), depth);
-            let sx = ScopedVar(x.clone(), depth);
-            let st = ScopedVar(t.clone(), depth);
-            constraints.push(Constraint { v1: sz.clone(), v2: st.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: st, v2: sz.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sz.clone(), v2: sx.clone(), weight: 0, in_comp });
-            constraints.push(Constraint { v1: sx, v2: sz, weight: 0, in_comp });
-            *edge_count += 4;
-        }
-    }
-    constraints
-}
-
-pub fn extract_dnf_clauses(
-    arena: &FormulaArena,
-    formula_idx: usize,
-    depth: usize,
-    in_comp: bool,
+    cfg: &EvalConfig,
     budget: &ResourceBudget,
+    vars: &mut Vec<ScopedVar>,
+    vars_seen: &mut HashSet<ScopedVar>,
+    constraints: &mut Vec<Constraint>,
+    sc_actions: &mut Vec<String>,
     edge_count: &mut usize,
-) -> Vec<Vec<Constraint>> {
-    extract_dnf_clauses_aux(arena, formula_idx, false, depth, in_comp, budget, edge_count)
-}
-
-pub fn extract_dnf_clauses_aux(
-    arena: &FormulaArena,
-    formula_idx: usize,
-    is_negated: bool,
-    depth: usize,
-    in_comp: bool,
-    budget: &ResourceBudget,
-    edge_count: &mut usize,
-) -> Vec<Vec<Constraint>> {
-    if depth > budget.max_depth {
-        panic!("Graph Extraction Nesting Limit Exceeded");
-    }
-
-    let formula = match arena.get(formula_idx) {
-        Some(f) => f,
-        None => return vec![Vec::new()],
+) -> Result<(), CoreError> {
+    let mut record_var = |sv: ScopedVar| {
+        if vars_seen.insert(sv.clone()) {
+            vars.push(sv);
+        }
     };
 
-    if !is_negated {
-        match formula {
-            Formula::Atom(atomic) => {
-                vec![extract_atom_constraints(atomic, depth, in_comp, edge_count)]
-            }
-            Formula::Neg(f_idx) => {
-                extract_dnf_clauses_aux(arena, *f_idx, true, depth, in_comp, budget, edge_count)
-            }
-            Formula::Conj(f1_idx, f2_idx) => {
-                let left_clauses = extract_dnf_clauses_aux(arena, *f1_idx, false, depth, in_comp, budget, edge_count);
-                let right_clauses = extract_dnf_clauses_aux(arena, *f2_idx, false, depth, in_comp, budget, edge_count);
-                let mut combined = Vec::new();
-                for lc in &left_clauses {
-                    for rc in &right_clauses {
-                        let mut merged = lc.clone();
-                        merged.extend(rc.clone());
-                        combined.push(merged);
-                    }
-                }
-                if combined.is_empty() {
-                    left_clauses
-                } else {
-                    combined
-                }
-            }
-            Formula::Disj(f1_idx, f2_idx) => {
-                let mut clauses = extract_dnf_clauses_aux(arena, *f1_idx, false, depth, in_comp, budget, edge_count);
-                clauses.extend(extract_dnf_clauses_aux(arena, *f2_idx, false, depth, in_comp, budget, edge_count));
-                clauses
-            }
-            Formula::Impl(f1_idx, f2_idx) => {
-                // A -> B => ~A \/ B
-                let mut clauses = extract_dnf_clauses_aux(arena, *f1_idx, true, depth, in_comp, budget, edge_count);
-                clauses.extend(extract_dnf_clauses_aux(arena, *f2_idx, false, depth, in_comp, budget, edge_count));
-                clauses
-            }
-            Formula::Univ(_, _, f_idx) | Formula::Exist(_, _, f_idx) => {
-                extract_dnf_clauses_aux(arena, *f_idx, false, depth + 1, in_comp, budget, edge_count)
-            }
-            Formula::Comp(_, _, f_idx) => {
-                extract_dnf_clauses_aux(arena, *f_idx, false, depth + 1, true, budget, edge_count)
+    let mut push_edge = |v1: ScopedVar, v2: ScopedVar, weight: i32, directed: bool| -> Result<(), CoreError> {
+        *edge_count += 1;
+        if *edge_count > budget.max_graph_edges {
+            return Err(CoreError::BudgetExceeded(format!(
+                "Graph edge limit ({}) exceeded",
+                budget.max_graph_edges
+            )));
+        }
+        constraints.push(Constraint {
+            v1,
+            v2,
+            weight,
+            in_comp,
+            directed,
+        });
+        Ok(())
+    };
+
+    match atomic {
+        Atomic::Eq(x, y) => {
+            let sx = ScopedVar(x.clone(), scope);
+            let sy = ScopedVar(y.clone(), scope);
+            record_var(sx.clone());
+            record_var(sy.clone());
+            push_edge(sx.clone(), sy.clone(), 0, false)?;
+            push_edge(sy, sx, 0, false)?;
+        }
+        Atomic::Mem(x, y) => {
+            let sx = ScopedVar(x.clone(), scope);
+            let sy = ScopedVar(y.clone(), scope);
+            record_var(sx.clone());
+            record_var(sy.clone());
+            if cfg.is_sc_neutralized(in_comp, x, y) {
+                sc_actions.push(format!(
+                    "Neutralized SC membership {} ∈ {} at scope {}",
+                    var_name_plain(x),
+                    var_name_plain(y),
+                    scope
+                ));
+            } else {
+                push_edge(sx.clone(), sy.clone(), 1, false)?;
+                push_edge(sy, sx, -1, false)?;
             }
         }
-    } else {
-        // Negated formula branch
-        match formula {
-            Formula::Atom(atomic) => {
-                vec![extract_atom_constraints(atomic, depth, in_comp, edge_count)]
-            }
-            Formula::Neg(f_idx) => {
-                // Double negation: ~~A => A
-                extract_dnf_clauses_aux(arena, *f_idx, false, depth, in_comp, budget, edge_count)
-            }
-            Formula::Conj(f1_idx, f2_idx) => {
-                // De Morgan: ~(A /\ B) => ~A \/ ~B
-                let mut clauses = extract_dnf_clauses_aux(arena, *f1_idx, true, depth, in_comp, budget, edge_count);
-                clauses.extend(extract_dnf_clauses_aux(arena, *f2_idx, true, depth, in_comp, budget, edge_count));
-                clauses
-            }
-            Formula::Disj(f1_idx, f2_idx) => {
-                // De Morgan: ~(A \/ B) => ~A /\ ~B
-                let left_clauses = extract_dnf_clauses_aux(arena, *f1_idx, true, depth, in_comp, budget, edge_count);
-                let right_clauses = extract_dnf_clauses_aux(arena, *f2_idx, true, depth, in_comp, budget, edge_count);
-                let mut combined = Vec::new();
-                for lc in &left_clauses {
-                    for rc in &right_clauses {
-                        let mut merged = lc.clone();
-                        merged.extend(rc.clone());
-                        combined.push(merged);
-                    }
-                }
-                if combined.is_empty() {
-                    left_clauses
-                } else {
-                    combined
-                }
-            }
-            Formula::Impl(f1_idx, f2_idx) => {
-                // ~(A -> B) => A /\ ~B
-                let left_clauses = extract_dnf_clauses_aux(arena, *f1_idx, false, depth, in_comp, budget, edge_count);
-                let right_clauses = extract_dnf_clauses_aux(arena, *f2_idx, true, depth, in_comp, budget, edge_count);
-                let mut combined = Vec::new();
-                for lc in &left_clauses {
-                    for rc in &right_clauses {
-                        let mut merged = lc.clone();
-                        merged.extend(rc.clone());
-                        combined.push(merged);
-                    }
-                }
-                if combined.is_empty() {
-                    left_clauses
-                } else {
-                    combined
-                }
-            }
-            Formula::Univ(_, _, f_idx) | Formula::Exist(_, _, f_idx) => {
-                extract_dnf_clauses_aux(arena, *f_idx, true, depth + 1, in_comp, budget, edge_count)
-            }
-            Formula::Comp(_, _, f_idx) => {
-                extract_dnf_clauses_aux(arena, *f_idx, true, depth + 1, true, budget, edge_count)
-            }
+        Atomic::Lt(x, y) => {
+            // x < y  =>  d[x] <= d[y] - 1  =>  directed edge y -> x (-1)
+            let sx = ScopedVar(x.clone(), scope);
+            let sy = ScopedVar(y.clone(), scope);
+            record_var(sx.clone());
+            record_var(sy.clone());
+            push_edge(sy, sx, -1, true)?;
+        }
+        Atomic::QPair(p, x, y) => {
+            let sp = ScopedVar(p.clone(), scope);
+            let sx = ScopedVar(x.clone(), scope);
+            let sy = ScopedVar(y.clone(), scope);
+            record_var(sp.clone());
+            record_var(sx.clone());
+            record_var(sy.clone());
+            push_edge(sp.clone(), sx.clone(), 0, false)?;
+            push_edge(sx, sp.clone(), 0, false)?;
+            push_edge(sp.clone(), sy.clone(), 0, false)?;
+            push_edge(sy, sp, 0, false)?;
+        }
+        Atomic::QProj1(z, p) => {
+            let sz = ScopedVar(z.clone(), scope);
+            let sp = ScopedVar(p.clone(), scope);
+            record_var(sz.clone());
+            record_var(sp.clone());
+            push_edge(sz.clone(), sp.clone(), 0, false)?;
+            push_edge(sp, sz, 0, false)?;
+        }
+        Atomic::QProj2(z, p) => {
+            let sz = ScopedVar(z.clone(), scope);
+            let sp = ScopedVar(p.clone(), scope);
+            record_var(sz.clone());
+            record_var(sp.clone());
+            push_edge(sz.clone(), sp.clone(), 0, false)?;
+            push_edge(sp, sz, 0, false)?;
+        }
+        Atomic::App(z, u, v) => {
+            // z = u(v): d[z] = d[v] (bidirectional 0) and d[u] <= d[v] + 1 (directed v -> u (+1))
+            let sz = ScopedVar(z.clone(), scope);
+            let su = ScopedVar(u.clone(), scope);
+            let sv = ScopedVar(v.clone(), scope);
+            record_var(sz.clone());
+            record_var(su.clone());
+            record_var(sv.clone());
+            push_edge(sv.clone(), sz.clone(), 0, false)?;
+            push_edge(sz, sv.clone(), 0, false)?;
+            push_edge(sv, su, 1, true)?;
+        }
+        Atomic::Lam(z, x, t) => {
+            // z = \x. t: d[t] = d[x] (bidirectional 0) and d[z] <= d[x] + 1 (directed x -> z (+1))
+            let sz = ScopedVar(z.clone(), scope);
+            let sx = ScopedVar(x.clone(), scope);
+            let st = ScopedVar(t.clone(), scope);
+            record_var(sz.clone());
+            record_var(sx.clone());
+            record_var(st.clone());
+            push_edge(sx.clone(), st.clone(), 0, false)?;
+            push_edge(st, sx.clone(), 0, false)?;
+            push_edge(sx, sz, 1, true)?;
         }
     }
+    Ok(())
 }
 
+/// Canonical, non-panicking constraint extraction across all subformulas.
+/// Enforces strict conjunctive weak stratification (no DNF disjunct dropping)
+/// and uses the stored scope ID on `Univ`/`Exist`/`Comp` nodes.
+pub fn extract_constraints_checked(
+    arena: &FormulaArena,
+    formula_idx: usize,
+    scope: usize,
+    in_comp: bool,
+    cfg: &EvalConfig,
+    budget: &ResourceBudget,
+) -> Result<ExtractedGraph, CoreError> {
+    let mut vars = Vec::new();
+    let mut vars_seen = HashSet::new();
+    let mut constraints = Vec::new();
+    let mut sc_actions = Vec::new();
+    let mut edge_count = 0usize;
+
+    fn visit(
+        arena: &FormulaArena,
+        idx: usize,
+        scope: usize,
+        in_comp: bool,
+        depth: usize,
+        cfg: &EvalConfig,
+        budget: &ResourceBudget,
+        vars: &mut Vec<ScopedVar>,
+        vars_seen: &mut HashSet<ScopedVar>,
+        constraints: &mut Vec<Constraint>,
+        sc_actions: &mut Vec<String>,
+        edge_count: &mut usize,
+    ) -> Result<(), CoreError> {
+        if depth > budget.max_depth {
+            return Err(CoreError::BudgetExceeded(format!(
+                "Graph extraction nesting limit ({}) exceeded",
+                budget.max_depth
+            )));
+        }
+
+        let formula = arena
+            .get(idx)
+            .ok_or(CoreError::InvalidFormulaIndex(idx))?;
+
+        match formula {
+            Formula::Atom(atomic) => extract_atom_constraints_with_sc(
+                atomic,
+                scope,
+                in_comp,
+                cfg,
+                budget,
+                vars,
+                vars_seen,
+                constraints,
+                sc_actions,
+                edge_count,
+            ),
+            Formula::Neg(inner) => visit(
+                arena,
+                *inner,
+                scope,
+                in_comp,
+                depth + 1,
+                cfg,
+                budget,
+                vars,
+                vars_seen,
+                constraints,
+                sc_actions,
+                edge_count,
+            ),
+            Formula::Conj(l, r) | Formula::Disj(l, r) | Formula::Impl(l, r) => {
+                visit(
+                    arena,
+                    *l,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    sc_actions,
+                    edge_count,
+                )?;
+                visit(
+                    arena,
+                    *r,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    sc_actions,
+                    edge_count,
+                )
+            }
+            Formula::Univ(n, _, inner) | Formula::Exist(n, _, inner) => visit(
+                arena,
+                *inner,
+                *n,
+                in_comp,
+                depth + 1,
+                cfg,
+                budget,
+                vars,
+                vars_seen,
+                constraints,
+                sc_actions,
+                edge_count,
+            ),
+            Formula::Comp(n, _, inner) => visit(
+                arena,
+                *inner,
+                *n,
+                true,
+                depth + 1,
+                cfg,
+                budget,
+                vars,
+                vars_seen,
+                constraints,
+                sc_actions,
+                edge_count,
+            ),
+        }
+    }
+
+    visit(
+        arena,
+        formula_idx,
+        scope,
+        in_comp,
+        0,
+        cfg,
+        budget,
+        &mut vars,
+        &mut vars_seen,
+        &mut constraints,
+        &mut sc_actions,
+        &mut edge_count,
+    )?;
+
+    Ok(ExtractedGraph {
+        vars,
+        constraints,
+        sc_actions,
+    })
+}
+
+/// Backwards-compatible wrapper extracting all constraints under `EvalConfig::default()`.
+/// Returns empty constraints on budget error only if called via legacy API; prefer
+/// `extract_constraints_checked` for typed `Result` handling.
 pub fn extract_constraints_aux(
     arena: &FormulaArena,
     formula_idx: usize,
-    depth: usize,
+    scope: usize,
     in_comp: bool,
     budget: &ResourceBudget,
     edge_count: &mut usize,
 ) -> Vec<Constraint> {
-    let clauses = extract_dnf_clauses(arena, formula_idx, depth, in_comp, budget, edge_count);
-    if let Some(first) = clauses.into_iter().next() {
-        first
-    } else {
-        Vec::new()
+    match extract_constraints_checked(
+        arena,
+        formula_idx,
+        scope,
+        in_comp,
+        &EvalConfig::default(),
+        budget,
+    ) {
+        Ok(extracted) => {
+            *edge_count += extracted.constraints.len();
+            extracted.constraints
+        }
+        Err(_) => Vec::new(),
     }
 }
 
 /// The GraphArena represents the CPU Geometry Layer in the hybrid pipeline.
-/// It translates the semantic interactions (from the `FormulaArena`) into a weighted directed graph
-/// using De Bruijn indexing and lexical depths, enabling purely structural verification.
+/// Stores scoped variables, directed weighted difference constraints, and
+/// deterministic SC neutralization actions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GraphArena {
     pub vars: Vec<ScopedVar>,
     pub var_to_idx: HashMap<ScopedVar, usize>,
-    pub edges: Vec<(usize, usize, i32, bool)>, // Added in_comp
+    pub edges: Vec<(usize, usize, i32, bool)>,
+    #[serde(default)]
+    pub sc_actions: Vec<String>,
+    #[serde(default)]
+    pub last_cycle_edges: Vec<(usize, usize, i32)>,
+}
+
+impl Default for GraphArena {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GraphArena {
@@ -300,6 +432,8 @@ impl GraphArena {
             vars: Vec::new(),
             var_to_idx: HashMap::new(),
             edges: Vec::new(),
+            sc_actions: Vec::new(),
+            last_cycle_edges: Vec::new(),
         }
     }
 
@@ -314,6 +448,20 @@ impl GraphArena {
         }
     }
 
+    pub fn from_extracted(extracted: &ExtractedGraph) -> Self {
+        let mut arena = Self::new();
+        for v in &extracted.vars {
+            arena.add_var(v.clone());
+        }
+        for c in &extracted.constraints {
+            let u = arena.add_var(c.v1.clone());
+            let v = arena.add_var(c.v2.clone());
+            arena.edges.push((u, v, c.weight, c.in_comp));
+        }
+        arena.sc_actions = extracted.sc_actions.clone();
+        arena
+    }
+
     pub fn from_constraints(constraints: &[Constraint]) -> Self {
         let mut arena = Self::new();
         for c in constraints {
@@ -324,12 +472,21 @@ impl GraphArena {
         arena
     }
 
-    pub fn collapse_scc_0_weight(&mut self) {
-        // Obsolete: SCC flattening is now handled natively within evaluate_topology using tarjan_scc.
-        // This is kept strictly for CLI compatibility to avoid refactoring the CLI arguments at this moment.
+    pub fn from_formula(
+        arena: &FormulaArena,
+        formula_idx: usize,
+        cfg: &EvalConfig,
+        budget: &ResourceBudget,
+    ) -> Result<Self, CoreError> {
+        let extracted = extract_constraints_checked(arena, formula_idx, 0, false, cfg, budget)?;
+        Ok(Self::from_extracted(&extracted))
     }
 
-    /// Returns Strongly Connected Components for 0-weight edges using Tarjan's single-pass algorithm.
+    pub fn collapse_scc_0_weight(&mut self) {
+        // SCC contraction is performed natively inside evaluate_topology.
+    }
+
+    /// Returns Strongly Connected Components for 0-weight edges using iterative Tarjan's algorithm.
     pub fn tarjan_scc(&self) -> Vec<Vec<usize>> {
         let n = self.vars.len();
         if n == 0 {
@@ -343,61 +500,61 @@ impl GraphArena {
             }
         }
 
-        let mut dfn = vec![None; n];
-        let mut low = vec![0; n];
+        let mut dfn = vec![0usize; n];
+        let mut low = vec![0usize; n];
         let mut on_stack = vec![false; n];
-        let mut stack = Vec::new();
-        let mut timer = 0;
+        let mut tarjan_stack = Vec::new();
+        let mut timer = 1usize;
         let mut sccs = Vec::new();
 
-        fn dfs(
-            u: usize,
-            adj: &[Vec<usize>],
-            dfn: &mut [Option<usize>],
-            low: &mut [usize],
-            on_stack: &mut [bool],
-            stack: &mut Vec<usize>,
-            timer: &mut usize,
-            sccs: &mut Vec<Vec<usize>>,
-        ) {
-            dfn[u] = Some(*timer);
-            low[u] = *timer;
-            *timer += 1;
-            stack.push(u);
-            on_stack[u] = true;
-
-            for &v in &adj[u] {
-                if dfn[v].is_none() {
-                    dfs(v, adj, dfn, low, on_stack, stack, timer, sccs);
-                    low[u] = low[u].min(low[v]);
-                } else if on_stack[v] {
-                    low[u] = low[u].min(dfn[v].unwrap());
-                }
+        for start in 0..n {
+            if dfn[start] != 0 {
+                continue;
             }
+            let mut call_stack: Vec<(usize, usize)> = vec![(start, 0)];
+            dfn[start] = timer;
+            low[start] = timer;
+            timer += 1;
+            tarjan_stack.push(start);
+            on_stack[start] = true;
 
-            if low[u] == dfn[u].unwrap() {
-                let mut scc = Vec::new();
-                while let Some(v) = stack.pop() {
-                    on_stack[v] = false;
-                    scc.push(v);
-                    if v == u {
-                        break;
+            while let Some((u, ni)) = call_stack.last().copied() {
+                if ni < adj[u].len() {
+                    call_stack.last_mut().unwrap().1 = ni + 1;
+                    let v = adj[u][ni];
+                    if dfn[v] == 0 {
+                        dfn[v] = timer;
+                        low[v] = timer;
+                        timer += 1;
+                        tarjan_stack.push(v);
+                        on_stack[v] = true;
+                        call_stack.push((v, 0));
+                    } else if on_stack[v] {
+                        low[u] = low[u].min(dfn[v]);
+                    }
+                } else {
+                    call_stack.pop();
+                    if let Some(&(p, _)) = call_stack.last() {
+                        low[p] = low[p].min(low[u]);
+                    }
+                    if low[u] == dfn[u] {
+                        let mut scc = Vec::new();
+                        while let Some(w) = tarjan_stack.pop() {
+                            on_stack[w] = false;
+                            scc.push(w);
+                            if w == u {
+                                break;
+                            }
+                        }
+                        sccs.push(scc);
                     }
                 }
-                sccs.push(scc);
-            }
-        }
-
-        for i in 0..n {
-            if dfn[i].is_none() {
-                dfs(i, &adj, &mut dfn, &mut low, &mut on_stack, &mut stack, &mut timer, &mut sccs);
             }
         }
 
         sccs
     }
 
-    /// Alias to tarjan_scc for backwards compatibility
     pub fn kosaraju_scc(&self) -> Vec<Vec<usize>> {
         self.tarjan_scc()
     }
@@ -413,96 +570,530 @@ impl GraphArena {
         }
 
         let mut c_vars = Vec::new();
-        let mut c_vars_set = std::collections::HashSet::new();
+        let mut c_vars_set = HashSet::new();
         for &r in &rep {
             if c_vars_set.insert(r) {
                 c_vars.push(r);
             }
         }
 
-        let mut c_edges = std::collections::HashSet::new();
+        let mut c_edges_set = HashSet::new();
+        let mut c_edges = Vec::new();
         for &(u, v, w, _) in &self.edges {
             let ru = rep[u];
             let rv = rep[v];
-            if ru != rv || w != 0 {
-                c_edges.insert((ru, rv, w));
+            if (ru != rv || w != 0) && c_edges_set.insert((ru, rv, w)) {
+                c_edges.push((ru, rv, w));
             }
         }
 
-        (c_vars, c_edges.into_iter().collect(), rep)
-    }
-
-    /// Continuous daemon that isolates Strongly Cantorian (ZFC-compliant) bedrock
-    /// by scanning for subgraphs satisfying the x = T(x) constraint (topological self-loops)
-    /// and severing their outgoing +1 offset edges to reduce computational load.
-    pub fn isolate_sc_bedrock(&mut self) -> Vec<String> {
-        let mut sc_nodes = HashSet::new();
-
-        // Detect x = T(x) constraints: nodes that have a +1 or -1 weight self-loop.
-        // We strictly enforce that Comprehension boundaries are respected:
-        // if the self-loop is part of a Comprehension (in_comp == true), it is an
-        // unstratifiable paradox and MUST NOT be isolated as Strongly Cantorian bedrock.
-        for &(u, v, w, in_comp) in &self.edges {
-            if u == v && w != 0 && !in_comp {
-                sc_nodes.insert(u);
-            }
-        }
-
-        if sc_nodes.is_empty() {
-            return Vec::new();
-        }
-
-        let mut actions = Vec::new();
-        let mut new_edges = HashSet::new();
-
-        for &(u, v, w, in_comp) in &self.edges {
-            if u == v && w != 0 && !in_comp {
-                actions.push(format!(
-                    "Neutralized SC defining self-loop on {}",
-                    self.var_name(u)
-                ));
-                continue;
-            }
-            // Only sever connections if they are NOT inside a Comprehension
-            if sc_nodes.contains(&u) && w == 1 && !in_comp {
-                actions.push(format!(
-                    "Severed outgoing +1 offset edge from SC bedrock node {} to {}",
-                    self.var_name(u),
-                    self.var_name(v)
-                ));
-                continue;
-            }
-            if sc_nodes.contains(&v) && w == -1 && !in_comp {
-                actions.push(format!(
-                    "Severed incoming -1 offset edge to SC bedrock node {} from {}",
-                    self.var_name(v),
-                    self.var_name(u)
-                ));
-                continue;
-            }
-            new_edges.insert((u, v, w, in_comp));
-        }
-        self.edges = new_edges.into_iter().collect();
-
-        // Remove duplicates and return
-        let mut unique_actions: Vec<String> = actions
-            .into_iter()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        unique_actions.sort();
-        unique_actions
+        (c_vars, c_edges, rep)
     }
 
     fn var_name(&self, u: usize) -> String {
         let var = &self.vars[u];
-        let name = match &var.0 {
-            crate::ast::Var::Free(n) => n.clone(),
-            crate::ast::Var::Bound(idx) => format!("b{}", idx),
-        };
-        format!("{}_{}", name, var.1)
+        format!("{}_{}", var_name_plain(&var.0), var.1)
     }
 
+    /// Unified subsystem classifier matching `nf-validate::classifySubsystems`.
+    /// Checks NFP and NFI per scope relative to `base_var` (or max free variable weight).
+    pub fn classify_subsystems(&self, d: &[i32]) -> (bool, bool) {
+        self.classify_subsystems_with_base(d, None)
+    }
+
+    pub fn classify_subsystems_with_base(&self, d: &[i32], base_var: Option<&Var>) -> (bool, bool) {
+        let mut by_scope: BTreeMap<usize, Vec<(usize, &Var)>> = BTreeMap::new();
+        for (i, ScopedVar(v, scope)) in self.vars.iter().enumerate() {
+            by_scope.entry(*scope).or_default().push((i, v));
+        }
+
+        let mut is_nfp = true;
+        let mut is_nfi = true;
+
+        for (_, entries) in by_scope {
+            if entries.is_empty() {
+                continue;
+            }
+            let base_weight: i32 = if let Some(bv) = base_var {
+                entries
+                    .iter()
+                    .find(|(_, v)| *v == bv)
+                    .map(|(i, _)| d[*i])
+                    .unwrap_or(0)
+            } else {
+                let free_max = entries
+                    .iter()
+                    .filter_map(|(i, v)| match v {
+                        Var::Free(_) => Some(d[*i]),
+                        Var::Bound(_) => None,
+                    })
+                    .max();
+                free_max.unwrap_or_else(|| entries.iter().map(|(i, _)| d[*i]).max().unwrap_or(0))
+            };
+
+            for (i, v) in entries {
+                let w = d[i];
+                if w > base_weight.saturating_add(1) {
+                    is_nfi = false;
+                }
+                match v {
+                    Var::Bound(_) => {
+                        if w > base_weight {
+                            is_nfp = false;
+                        }
+                    }
+                    Var::Free(_) => {
+                        if w > base_weight.saturating_add(1) {
+                            is_nfp = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        (is_nfp, is_nfi)
+    }
+
+    fn all_edges_bidirectional(&self) -> bool {
+        let mut edge_set: HashSet<(usize, usize, i32)> = HashSet::with_capacity(self.edges.len());
+        for &(u, v, w, _) in &self.edges {
+            edge_set.insert((u, v, w));
+        }
+        for &(u, v, w, _) in &self.edges {
+            if let Some(neg_w) = w.checked_neg() {
+                if !edge_set.contains(&(v, u, neg_w)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Fast Path 1: O(V+E) BFS potential solver for pure equality-constraint graphs
+    /// (all `Eq`, `Mem`, `QPair`, `QProj1`, `QProj2` formulas).
+    fn solve_equality_bfs(&self) -> Result<Vec<i32>, Vec<(usize, usize, i32)>> {
+        let n = self.vars.len();
+        let mut adj: Vec<Vec<(usize, i32)>> = vec![Vec::new(); n];
+        for &(u, v, w, _) in &self.edges {
+            if u == v && w < 0 {
+                return Err(vec![(u, v, w)]);
+            }
+            adj[u].push((v, w));
+        }
+
+        let mut visited = vec![false; n];
+        let mut dist: Vec<i64> = vec![0; n];
+        let mut depth: Vec<usize> = vec![0; n];
+        let mut parent: Vec<Option<(usize, i32)>> = vec![None; n];
+
+        for root in 0..n {
+            if visited[root] {
+                continue;
+            }
+            visited[root] = true;
+            dist[root] = 0;
+            depth[root] = 0;
+            let mut queue = VecDeque::new();
+            queue.push_back(root);
+
+            while let Some(u) = queue.pop_front() {
+                let du = dist[u];
+                for &(v, w) in &adj[u] {
+                    let expected = du.saturating_add(w as i64);
+                    if !visited[v] {
+                        visited[v] = true;
+                        dist[v] = expected;
+                        depth[v] = depth[u] + 1;
+                        parent[v] = Some((u, w));
+                        queue.push_back(v);
+                    } else if dist[v] != expected {
+                        // Extract exact simple negative cycle via BFS-tree LCA
+                        let mut a = v;
+                        let mut b = u;
+                        let mut up_from_v: Vec<(usize, usize, i32)> = Vec::new();
+                        let mut down_to_u: Vec<(usize, usize, i32)> = Vec::new();
+                        let mut fuel = n + 2;
+                        while a != b && fuel > 0 {
+                            fuel -= 1;
+                            if depth[a] >= depth[b] {
+                                if let Some((pa, wa)) = parent[a] {
+                                    up_from_v.push((a, pa, -wa));
+                                    a = pa;
+                                } else {
+                                    break;
+                                }
+                            } else if let Some((pb, wb)) = parent[b] {
+                                down_to_u.push((pb, b, wb));
+                                b = pb;
+                            } else {
+                                break;
+                            }
+                        }
+                        down_to_u.reverse();
+                        let mut raw_cycle = up_from_v;
+                        raw_cycle.extend(down_to_u);
+                        raw_cycle.push((u, v, w));
+
+                        let total_w: i64 = raw_cycle.iter().map(|(_, _, ew)| *ew as i64).sum();
+                        let final_cycle = if total_w < 0 {
+                            raw_cycle
+                        } else {
+                            raw_cycle
+                                .into_iter()
+                                .rev()
+                                .map(|(eu, ev, ew)| (ev, eu, -ew))
+                                .collect()
+                        };
+                        return Err(final_cycle);
+                    }
+                }
+            }
+        }
+
+        let out = dist
+            .into_iter()
+            .map(|x| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+            .collect();
+        Ok(out)
+    }
+
+    /// Total O(E) witness verification matching Lean's `verifyWitness`.
+    pub fn verify_witness(&self, d: &[i32]) -> bool {
+        if d.len() != self.vars.len() {
+            return false;
+        }
+        self.edges
+            .iter()
+            .all(|&(u, v, w, _)| (d[v] as i64) - (d[u] as i64) <= (w as i64))
+    }
+
+    /// Total negative cycle verifier matching Lean's `verifyNegativeCycle`.
+    pub fn verify_negative_cycle(&self, cyc: &[(usize, usize, i32)]) -> bool {
+        if cyc.is_empty() {
+            return false;
+        }
+        let edge_set: HashSet<(usize, usize, i32)> =
+            self.edges.iter().map(|&(u, v, w, _)| (u, v, w)).collect();
+        let mut total: i64 = 0;
+        for i in 0..cyc.len() {
+            let (u, v, w) = cyc[i];
+            if !edge_set.contains(&(u, v, w)) {
+                return false;
+            }
+            let next_u = cyc[(i + 1) % cyc.len()].0;
+            if v != next_u {
+                return false;
+            }
+            total += w as i64;
+        }
+        total < 0
+    }
+
+    fn format_collision(&self, cycle: &[(usize, usize, i32)]) -> String {
+        let lambda_star = match ExecutionLimits::compute_for_graph(self) {
+            Some(limits) => limits.mcm,
+            None => {
+                if !cycle.is_empty() {
+                    let sum: i64 = cycle.iter().map(|(_, _, w)| *w as i64).sum();
+                    sum as f64 / cycle.len() as f64
+                } else {
+                    f64::NEG_INFINITY
+                }
+            }
+        };
+
+        let mut result = String::new();
+        result.push_str(&format!(
+            "Extensionality Collision: Negative-weight cycle detected (μ* = {:.4})!\n",
+            lambda_star
+        ));
+        result.push_str("Engine halted safely (K_ITERATION_HALT)\n");
+        result.push_str("Topological Trace: ");
+
+        let mut sum_str = Vec::new();
+        let mut total_weight: i64 = 0;
+        for &(u, v, w) in cycle {
+            sum_str.push(format!("{} -> {} ({})", self.var_name(u), self.var_name(v), w));
+            total_weight += w as i64;
+        }
+
+        result.push_str(&sum_str.join(" + "));
+        result.push_str(&format!(" = {}", total_weight));
+        result
+    }
+
+    /// Evaluates the topological structure using a 3-tier solver:
+    /// 1. O(V+E) BFS potential solver for pure equality graphs (`Eq`/`Mem`/`QPair`/`QProj*`).
+    /// 2. O(V+E) Tarjan 0-weight SCC contraction + Kahn DAG shortest path.
+    /// 3. Checked i64 Bellman-Ford fallback with exact closed negative-cycle extraction.
+    ///
+    /// Both positive witnesses and negative cycles are checked by total O(E) verifiers
+    /// matching Lean's `verifyWitness` / `verifyNegativeCycle`.
+    pub fn evaluate_topology(&mut self) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
+        self.last_cycle_edges.clear();
+        let n = self.vars.len();
+        if n == 0 {
+            return Ok((Vec::new(), self.sc_actions.clone(), true, true));
+        }
+
+        // Fast Path 1: O(V+E) BFS potential walk when all constraints are bidirectional equalities
+        if self.all_edges_bidirectional() {
+            match self.solve_equality_bfs() {
+                Ok(d) => {
+                    debug_assert!(self.verify_witness(&d));
+                    let (is_nfp, is_nfi) = self.classify_subsystems(&d);
+                    return Ok((d, self.sc_actions.clone(), is_nfp, is_nfi));
+                }
+                Err(cycle) => {
+                    debug_assert!(self.verify_negative_cycle(&cycle));
+                    self.last_cycle_edges = cycle.clone();
+                    return Err(self.format_collision(&cycle));
+                }
+            }
+        }
+
+        // Fast Path 2: O(V+E) Tarjan SCC + Kahn DAG Shortest Path
+        let sccs = self.tarjan_scc();
+        let (c_vars, c_edges, reps) = self.contract_graph(&sccs);
+
+        let mut in_degree: HashMap<usize, usize> = HashMap::new();
+        for &u in &c_vars {
+            in_degree.insert(u, 0);
+        }
+        let mut adj: HashMap<usize, Vec<(usize, i32)>> = HashMap::new();
+        let mut has_self_neg = false;
+        for &(u, v, w) in &c_edges {
+            if u == v && w < 0 {
+                has_self_neg = true;
+            } else if u != v {
+                adj.entry(u).or_default().push((v, w));
+                *in_degree.entry(v).or_insert(0) += 1;
+            }
+        }
+
+        if !has_self_neg {
+            let mut queue = VecDeque::new();
+            for &u in &c_vars {
+                if in_degree.get(&u).copied().unwrap_or(0) == 0 {
+                    queue.push_back(u);
+                }
+            }
+
+            let mut order = Vec::with_capacity(c_vars.len());
+            while let Some(u) = queue.pop_front() {
+                order.push(u);
+                if let Some(neighbors) = adj.get(&u) {
+                    for &(v, _) in neighbors {
+                        if let Some(deg) = in_degree.get_mut(&v) {
+                            *deg -= 1;
+                            if *deg == 0 {
+                                queue.push_back(v);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if order.len() == c_vars.len() {
+                let mut c_d: HashMap<usize, i64> = HashMap::new();
+                for &u in &c_vars {
+                    c_d.insert(u, 0);
+                }
+                for &u in &order {
+                    let du = *c_d.get(&u).unwrap_or(&0);
+                    if let Some(neighbors) = adj.get(&u) {
+                        for &(v, w) in neighbors {
+                            let dv = *c_d.get(&v).unwrap_or(&0);
+                            let cand = du
+                                .checked_add(w as i64)
+                                .ok_or_else(|| "Numeric overflow in DAG shortest path".to_string())?;
+                            if cand < dv {
+                                c_d.insert(v, cand);
+                            }
+                        }
+                    }
+                }
+
+                let mut d = vec![0i32; n];
+                for i in 0..n {
+                    let val = *c_d.get(&reps[i]).unwrap_or(&0);
+                    d[i] = i32::try_from(val)
+                        .map_err(|_| "Numeric overflow converting witness depth".to_string())?;
+                }
+
+                if self.verify_witness(&d) {
+                    let (is_nfp, is_nfi) = self.classify_subsystems(&d);
+                    return Ok((d, self.sc_actions.clone(), is_nfp, is_nfi));
+                }
+            }
+        }
+
+        // Fallback: O(V*E) Checked i64 Bellman-Ford
+        let mut d = vec![0i64; n];
+        let mut p: Vec<Option<(usize, i32)>> = vec![None; n];
+
+        for _ in 0..n.saturating_sub(1) {
+            let mut changed = false;
+            for &(u, v, w, _) in &self.edges {
+                let cand = d[u]
+                    .checked_add(w as i64)
+                    .ok_or_else(|| "Numeric overflow in Bellman-Ford".to_string())?;
+                if cand < d[v] {
+                    d[v] = cand;
+                    p[v] = Some((u, w));
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        let mut collision_vertex = None;
+        for &(u, v, w, _) in &self.edges {
+            let cand = d[u]
+                .checked_add(w as i64)
+                .ok_or_else(|| "Numeric overflow in Bellman-Ford cycle check".to_string())?;
+            if cand < d[v] {
+                d[v] = cand;
+                p[v] = Some((u, w));
+                collision_vertex = Some(v);
+                break;
+            }
+        }
+
+        if let Some(mut curr) = collision_vertex {
+            for _ in 0..n {
+                if let Some((prev, _)) = p[curr] {
+                    curr = prev;
+                } else {
+                    break;
+                }
+            }
+
+            let cycle_start = curr;
+            let mut cycle = Vec::new();
+            let mut fuel = n + 1;
+
+            while fuel > 0 {
+                fuel -= 1;
+                if let Some((prev, w)) = p[curr] {
+                    cycle.push((prev, curr, w));
+                    curr = prev;
+                    if curr == cycle_start {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+
+            cycle.reverse();
+            debug_assert!(self.verify_negative_cycle(&cycle));
+            self.last_cycle_edges = cycle.clone();
+            return Err(self.format_collision(&cycle));
+        }
+
+        let mut d_i32 = Vec::with_capacity(n);
+        for val in d {
+            d_i32.push(
+                i32::try_from(val)
+                    .map_err(|_| "Numeric overflow converting Bellman-Ford depth".to_string())?,
+            );
+        }
+        debug_assert!(self.verify_witness(&d_i32));
+        let (is_nfp, is_nfi) = self.classify_subsystems(&d_i32);
+        Ok((d_i32, self.sc_actions.clone(), is_nfp, is_nfi))
+    }
+
+    /// Extract Minimal Conflict Clauses for Vector Superposition (IDL Masking).
+    pub fn extract_conflict_clauses(&mut self) -> Vec<Vec<usize>> {
+        let n = self.vars.len();
+        let mut d = vec![0i64; n];
+        let mut p: Vec<Option<(usize, i32)>> = vec![None; n];
+
+        for _ in 0..n.saturating_sub(1) {
+            for &(u, v, w, _) in &self.edges {
+                if let Some(cand) = d[u].checked_add(w as i64) {
+                    if cand < d[v] {
+                        d[v] = cand;
+                        p[v] = Some((u, w));
+                    }
+                }
+            }
+        }
+
+        let mut conflict_clauses = Vec::new();
+        for &(u, v, w, _) in &self.edges {
+            if let Some(cand) = d[u].checked_add(w as i64) {
+                if cand < d[v] {
+                    p[v] = Some((u, w));
+                    let mut curr = v;
+                    for _ in 0..n {
+                        if let Some((prev, _)) = p[curr] {
+                            curr = prev;
+                        }
+                    }
+
+                    let cycle_start = curr;
+                    let mut cycle = Vec::new();
+                    let mut fuel = n + 1;
+                    while fuel > 0 {
+                        fuel -= 1;
+                        if let Some((prev, _)) = p[curr] {
+                            cycle.push(curr);
+                            curr = prev;
+                            if curr == cycle_start {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    cycle.reverse();
+
+                    let mut sorted_cycle = cycle.clone();
+                    sorted_cycle.sort();
+
+                    let is_duplicate = conflict_clauses.iter().any(|c: &Vec<usize>| {
+                        let mut sc = c.clone();
+                        sc.sort();
+                        sc == sorted_cycle
+                    });
+
+                    if !is_duplicate && !cycle.is_empty() {
+                        conflict_clauses.push(cycle);
+                    }
+                }
+            }
+        }
+
+        conflict_clauses
+    }
+
+    /// Evaluates a formula under strict conjunctive weak stratification with `cfg`.
+    pub fn evaluate_formula_with_config(
+        arena: &FormulaArena,
+        formula_idx: usize,
+        cfg: &EvalConfig,
+        budget: &ResourceBudget,
+    ) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
+        let mut graph =
+            GraphArena::from_formula(arena, formula_idx, cfg, budget).map_err(|e| e.to_string())?;
+        graph.evaluate_topology()
+    }
+
+    /// Backwards-compatible entrypoint (now enforces strict conjunctive weak stratification
+    /// across all atoms under `EvalConfig::default()`, removing the unsound DNF loophole).
+    pub fn evaluate_dnf_formula(
+        arena: &FormulaArena,
+        formula_idx: usize,
+        budget: &ResourceBudget,
+    ) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
+        Self::evaluate_formula_with_config(arena, formula_idx, &EvalConfig::default(), budget)
+    }
 
     pub fn topological_sort(&self) -> Option<Vec<usize>> {
         let n = self.vars.len();
@@ -514,7 +1105,7 @@ impl GraphArena {
             in_degree[v] += 1;
         }
 
-        let mut queue = std::collections::VecDeque::new();
+        let mut queue = VecDeque::new();
         for i in 0..n {
             if in_degree[i] == 0 {
                 queue.push_back(i);
@@ -537,304 +1128,5 @@ impl GraphArena {
         } else {
             None
         }
-    }
-
-    pub fn classify_subsystems(&self, d: &[i32]) -> (bool, bool) {
-        let mut base_weight = i32::MIN;
-        for (i, var) in self.vars.iter().enumerate() {
-            if let crate::ast::Var::Free(_) = var.0 {
-                if d[i] > base_weight {
-                    base_weight = d[i];
-                }
-            }
-        }
-
-        if base_weight == i32::MIN {
-            for &w in d {
-                if w > base_weight {
-                    base_weight = w;
-                }
-            }
-            if base_weight == i32::MIN {
-                base_weight = 0;
-            }
-        }
-
-        let mut is_nfi = true;
-        let mut is_nfp = true;
-
-        for (i, var) in self.vars.iter().enumerate() {
-            let weight = d[i];
-            
-            if weight > base_weight + 1 {
-                is_nfi = false;
-            }
-
-            match var.0 {
-                crate::ast::Var::Free(_) => {
-                    if weight > base_weight + 1 {
-                        is_nfp = false;
-                    }
-                }
-                crate::ast::Var::Bound(_) => {
-                    if weight > base_weight {
-                        is_nfp = false;
-                    }
-                }
-            }
-        }
-
-        (is_nfp, is_nfi)
-    }
-
-    /// Evaluates the topological structure using a hybrid approach.
-    /// It attempts a fast O(V+E) DAG Shortest Path evaluation first. If the graph contains 
-    /// cycles, it falls back to the O(V*E) Bellman-Ford algorithm to detect negative-weight cycles
-    /// (Extensionality Collisions).
-    pub fn evaluate_topology(&mut self) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
-        // Run the continuous daemon to dynamically sever outgoing +1 offset edges from SC bedrock
-        let sc_actions = self.isolate_sc_bedrock();
-
-        let n = self.vars.len();
-        if n == 0 {
-            return Ok((Vec::new(), sc_actions, true, true));
-        }
-
-        let sccs = self.tarjan_scc();
-        let (c_vars, c_edges, reps) = self.contract_graph(&sccs);
-
-        let mut in_degree = HashMap::new();
-        for &u in &c_vars {
-            in_degree.insert(u, 0);
-        }
-        let mut adj = HashMap::new();
-        for &(u, v, w) in &c_edges {
-            adj.entry(u).or_insert_with(Vec::new).push((v, w));
-            *in_degree.entry(v).or_insert(0) += 1;
-        }
-
-        let mut queue = std::collections::VecDeque::new();
-        for (&u, &deg) in &in_degree {
-            if deg == 0 {
-                queue.push_back(u);
-            }
-        }
-
-        let mut order = Vec::new();
-        while let Some(u) = queue.pop_front() {
-            order.push(u);
-            if let Some(neighbors) = adj.get(&u) {
-                for &(v, _) in neighbors {
-                    if let Some(deg) = in_degree.get_mut(&v) {
-                        *deg -= 1;
-                        if *deg == 0 {
-                            queue.push_back(v);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fast-path: O(V+E) DAG Shortest Path on Contracted Graph
-        if order.len() == c_vars.len() {
-            let mut c_d = HashMap::new();
-            for &u in &c_vars {
-                c_d.insert(u, 0);
-            }
-            for &u in &order {
-                let du = *c_d.get(&u).unwrap();
-                if let Some(neighbors) = adj.get(&u) {
-                    for &(v, w) in neighbors {
-                        let dv = *c_d.get(&v).unwrap();
-                        if du + w < dv {
-                            c_d.insert(v, du + w);
-                        }
-                    }
-                }
-            }
-
-            let mut d = vec![0; n];
-            for i in 0..n {
-                d[i] = *c_d.get(&reps[i]).unwrap();
-            }
-
-            let (is_nfp, is_nfi) = self.classify_subsystems(&d);
-            return Ok((d, sc_actions, is_nfp, is_nfi));
-        }
-
-        // Fallback: O(V*E) Bellman-Ford
-        let mut d = vec![0; n];
-        let mut p: Vec<Option<(usize, i32)>> = vec![None; n];
-
-        // Relax edges n-1 times
-        for _ in 0..n {
-            let mut changed = false;
-            for &(u, v, w, _) in &self.edges {
-                if d[u] + w < d[v] {
-                    d[v] = d[u] + w;
-                    p[v] = Some((u, w));
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-
-        // Final pass for negative weight cycles
-        let mut collision_vertex = None;
-        for &(u, v, w, _) in &self.edges {
-            if d[u] + w < d[v] {
-                collision_vertex = Some(v);
-                p[v] = Some((u, w));
-                break;
-            }
-        }
-
-        if let Some(mut curr) = collision_vertex {
-            let lambda_star = match ExecutionLimits::compute_for_graph(self) {
-                Some(limits) => limits.mcm,
-                None => f64::NEG_INFINITY,
-            };
-
-            for _ in 0..n {
-                curr = p[curr].unwrap().0;
-            }
-
-            let cycle_start = curr;
-            let mut cycle = Vec::new();
-
-            loop {
-                let (prev, w) = p[curr].unwrap();
-                cycle.push((prev, curr, w));
-                curr = prev;
-                if curr == cycle_start {
-                    break;
-                }
-            }
-
-            cycle.reverse();
-
-            let mut result = String::new();
-            result.push_str(&format!("Extensionality Collision: Negative-weight cycle detected (μ* = {:.4})!\n", lambda_star));
-            result.push_str("Engine halted safely (K_ITERATION_HALT)\n");
-            result.push_str("Topological Trace: ");
-
-            let mut sum_str = Vec::new();
-            let mut total_weight = 0;
-            for (u, v, w) in &cycle {
-                let u_var = &self.vars[*u];
-                let v_var = &self.vars[*v];
-
-                let u_name = match &u_var.0 {
-                    crate::ast::Var::Free(name) => name.clone(),
-                    crate::ast::Var::Bound(idx) => format!("b{}", idx),
-                };
-                let v_name = match &v_var.0 {
-                    crate::ast::Var::Free(name) => name.clone(),
-                    crate::ast::Var::Bound(idx) => format!("b{}", idx),
-                };
-
-                let u_str = format!("{}_{}", u_name, u_var.1);
-                let v_str = format!("{}_{}", v_name, v_var.1);
-
-                sum_str.push(format!("{} -> {} ({})", u_str, v_str, w));
-                total_weight += w;
-            }
-
-            result.push_str(&sum_str.join(" + "));
-            result.push_str(&format!(" = {}", total_weight));
-
-            return Err(result);
-        }
-
-        let (is_nfp, is_nfi) = self.classify_subsystems(&d);
-        Ok((d, sc_actions, is_nfp, is_nfi))
-    }
-
-    /// Extract Minimal Conflict Clauses for Vector Superposition (IDL Masking)
-    /// When Bellman-Ford flags a negative-weight cycle, this identifies the nodes
-    /// involved so the upper ingestion layer can translate them into a hyperdimensional 
-    /// destructive interference mask.
-    pub fn extract_conflict_clauses(&mut self) -> Vec<Vec<usize>> {
-        let n = self.vars.len();
-        let mut d = vec![0; n];
-        let mut p: Vec<Option<(usize, i32)>> = vec![None; n];
-        
-        // Relax edges
-        for _ in 0..n {
-            for &(u, v, w, _) in &self.edges {
-                if d[u] + w < d[v] {
-                    d[v] = d[u] + w;
-                    p[v] = Some((u, w));
-                }
-            }
-        }
-        
-        let mut conflict_clauses = Vec::new();
-        // Detect cycle
-        for &(u, v, w, _) in &self.edges {
-            if d[u] + w < d[v] {
-                // We found a node 'v' in a negative weight cycle
-                let mut curr = v;
-                for _ in 0..n {
-                    if let Some((prev, _)) = p[curr] {
-                        curr = prev;
-                    }
-                }
-                
-                let cycle_start = curr;
-                let mut cycle = Vec::new();
-                
-                loop {
-                    if let Some((prev, _)) = p[curr] {
-                        cycle.push(curr);
-                        curr = prev;
-                        if curr == cycle_start {
-                            break;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                cycle.reverse();
-                
-                // Only add if not already present
-                let mut sorted_cycle = cycle.clone();
-                sorted_cycle.sort();
-                
-                let is_duplicate = conflict_clauses.iter().any(|c: &Vec<usize>| {
-                    let mut sc = c.clone();
-                    sc.sort();
-                    sc == sorted_cycle
-                });
-                
-                if !is_duplicate {
-                    conflict_clauses.push(cycle);
-                }
-            }
-        }
-        
-        conflict_clauses
-    }
-
-    /// Evaluates a formula in Disjunctive Normal Form (DNF) across all extracted clauses.
-    /// Stratification succeeds if at least one DNF clause forms an acyclic/valid topological graph.
-    pub fn evaluate_dnf_formula(
-        arena: &FormulaArena,
-        formula_idx: usize,
-        budget: &ResourceBudget,
-    ) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
-        let mut edge_count = 0;
-        let clauses = extract_dnf_clauses(arena, formula_idx, 0, false, budget, &mut edge_count);
-        let mut last_err = String::from("No DNF clauses generated");
-        for clause in clauses {
-            let mut graph = GraphArena::from_constraints(&clause);
-            match graph.evaluate_topology() {
-                Ok(res) => return Ok(res),
-                Err(e) => last_err = e,
-            }
-        }
-        Err(last_err)
     }
 }

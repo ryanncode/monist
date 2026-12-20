@@ -12,7 +12,7 @@ fn main() {
     println!("Target Theorem: {}", formula);
 
     let mut parser = Parser::new(formula, &mut repl.arena, budget);
-    let target = parser.parse_formula();
+    let target = parser.parse_formula().unwrap();
 
     repl.start_proof("Universal_Set_Refl".to_string(), target);
 

@@ -12,7 +12,7 @@ fn main() {
     println!("Target Comprehension: {}", formula);
 
     let mut parser = Parser::new(formula, &mut repl.arena, budget);
-    let target = parser.parse_formula();
+    let target = parser.parse_formula().unwrap();
 
     repl.start_proof("Russell_Paradox_Block".to_string(), target);
 

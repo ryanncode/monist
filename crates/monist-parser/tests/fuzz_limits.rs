@@ -1,47 +1,70 @@
 use monist_core::ast::FormulaArena;
 use monist_core::budget::ResourceBudget;
+use monist_parser::lexer::ParseError;
 use monist_parser::parser::Parser;
 
 #[test]
-#[should_panic(expected = "Nesting Limit Exceeded")]
-fn test_extreme_nesting_panic() {
+fn test_extreme_nesting_returns_budget_err() {
     let mut arena = FormulaArena::new();
     let budget = ResourceBudget {
         max_bytes: 1_000_000,
-        max_depth: 500,
+        max_tokens: 100_000,
+        max_depth: 200,
         ..ResourceBudget::default()
     };
 
     let mut formula = String::new();
-    for _ in 0..100 { // 100 * 7 = 700 depth > 500
+    for _ in 0..250 {
         formula.push('(');
     }
     formula.push_str("x = x");
-    for _ in 0..100 {
+    for _ in 0..250 {
         formula.push(')');
     }
 
     let mut parser = Parser::new(&formula, &mut arena, budget);
-    parser.parse_formula();
+    let err = parser.parse_formula().expect_err("Expected nesting budget error");
+    assert!(matches!(err, ParseError::Budget(_)));
 }
 
 #[test]
-#[should_panic(expected = "AST Node Limit Exceeded")]
-fn test_macro_bomb_panic() {
+fn test_token_limit_returns_budget_err() {
     let mut arena = FormulaArena::new();
     let budget = ResourceBudget {
         max_bytes: 1_000_000,
-        max_ast_nodes: 5_000,
+        max_tokens: 100,
+        max_ast_nodes: 50_000,
         ..ResourceBudget::default()
     };
-    
+
     let mut formula = String::from("x = x");
-    for _ in 0..6_000 {
+    for _ in 0..60 {
         formula.push_str(" \\/ x = x");
     }
 
     let mut parser = Parser::new(&formula, &mut arena, budget);
-    parser.parse_formula();
+    let err = parser.parse_formula().expect_err("Expected token limit error");
+    assert!(matches!(err, ParseError::Budget(_)));
+}
+
+#[test]
+fn test_ast_node_limit_returns_budget_err() {
+    let mut arena = FormulaArena::new();
+    let budget = ResourceBudget {
+        max_bytes: 1_000_000,
+        max_tokens: 100_000,
+        max_ast_nodes: 5_000,
+        ..ResourceBudget::default()
+    };
+
+    let mut formula = String::from("x = x");
+    for _ in 0..3_000 {
+        formula.push_str(" \\/ x = x");
+    }
+
+    let mut parser = Parser::new(&formula, &mut arena, budget);
+    let err = parser.parse_formula().expect_err("Expected AST node limit error");
+    assert!(matches!(err, ParseError::Budget(_)));
 }
 
 #[test]
@@ -49,13 +72,14 @@ fn test_large_but_safe_formula() {
     let mut arena = FormulaArena::new();
     let budget = ResourceBudget {
         max_bytes: 1_000_000,
-        max_depth: 1_000,
+        max_tokens: 100_000,
+        max_depth: 500,
         max_ast_nodes: 10_000,
         ..ResourceBudget::default()
     };
-    
+
     let mut formula = String::new();
-    for _ in 0..100 { // 100 * 7 = 700 depth < 1000
+    for _ in 0..100 {
         formula.push('(');
     }
     formula.push_str("x = x");
@@ -64,5 +88,5 @@ fn test_large_but_safe_formula() {
     }
 
     let mut parser = Parser::new(&formula, &mut arena, budget);
-    parser.parse_formula(); // should not panic
+    assert!(parser.parse_formula().is_ok());
 }

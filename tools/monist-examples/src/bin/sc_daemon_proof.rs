@@ -1,5 +1,5 @@
 use monist_core::ast::FormulaArena;
-use monist_core::graph::{extract_constraints_aux, GraphArena};
+use monist_core::graph::GraphArena;
 use monist_core::smt::export_smt_lib;
 use monist_parser::parser::Parser;
 
@@ -20,15 +20,15 @@ impl Session {
         &mut self,
         formula: &str,
         test_name: &str,
+        cfg: &monist_core::graph::EvalConfig,
     ) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
-        let mut parser = Parser::new(formula, &mut self.arena, monist_core::budget::ResourceBudget::default());
-        let root_idx = parser.parse_formula();
+        let budget = monist_core::budget::ResourceBudget::default();
+        let mut parser = Parser::new(formula, &mut self.arena, budget);
+        let root_idx = parser.parse_formula().unwrap();
 
-        let constraints = extract_constraints_aux(&self.arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-        self.graph = GraphArena::from_constraints(&constraints);
-
+        self.graph = GraphArena::from_formula(&self.arena, root_idx, cfg, &budget)
+            .map_err(|e| e.to_string())?;
         self.graph.collapse_scc_0_weight();
-        // The continuous daemon autonomously operates here inside evaluate_topology!
 
         let bf_result = self.graph.evaluate_topology();
 
@@ -68,7 +68,11 @@ fn main() {
     let mut session_baseline = Session::new();
     let baseline_formula = "(S in y /\\ y in S)";
 
-    match session_baseline.eval_organic(baseline_formula, "Baseline_Paradox") {
+    match session_baseline.eval_organic(
+        baseline_formula,
+        "Baseline_Paradox",
+        &monist_core::graph::EvalConfig::default(),
+    ) {
         Ok((_, _, _, _)) => panic!("[FAIL] The engine incorrectly allowed the 2-cycle to compute without interference!"),
         Err(e) => {
             println!("[SUCCESS] Baseline intercepted the paradox!");
@@ -89,7 +93,8 @@ fn main() {
     let mut session_sc = Session::new();
     let sc_formula = "((S in y /\\ y in S) /\\ S in S)";
 
-    match session_sc.eval_organic(sc_formula, "SC_Daemon_Isolation") {
+    let sc_cfg = monist_core::graph::EvalConfig::with_sc_constants(["V", "S"]);
+    match session_sc.eval_organic(sc_formula, "SC_Daemon_Isolation", &sc_cfg) {
         Ok((_, _, _, _)) => {
             println!("[SUCCESS] The SC Daemon actively severed the outgoing +1 edge!");
             println!("The topological paradox was neutralized because S was recognized as ZFC-compliant bedrock.");

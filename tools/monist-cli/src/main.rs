@@ -58,10 +58,26 @@ fn main() -> RlResult<()> {
         Some(Commands::Verify { formula }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
 
-            let constraints = extract_constraints_aux(&arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-            let mut graph = GraphArena::from_constraints(&constraints);
+            let mut graph = match GraphArena::from_formula(
+                &arena,
+                root_idx,
+                &monist_core::graph::EvalConfig::default(),
+                &monist_core::budget::ResourceBudget::default(),
+            ) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
             graph.collapse_scc_0_weight();
 
             match graph.evaluate_topology() {
@@ -78,10 +94,26 @@ fn main() -> RlResult<()> {
         Some(Commands::ExportSmt { formula }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
 
-            let constraints = extract_constraints_aux(&arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-            let mut graph = GraphArena::from_constraints(&constraints);
+            let mut graph = match GraphArena::from_formula(
+                &arena,
+                root_idx,
+                &monist_core::graph::EvalConfig::default(),
+                &monist_core::budget::ResourceBudget::default(),
+            ) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
             graph.collapse_scc_0_weight();
 
             let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
@@ -105,10 +137,26 @@ fn main() -> RlResult<()> {
         }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
 
-            let constraints = extract_constraints_aux(&arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-            let mut graph = GraphArena::from_constraints(&constraints);
+            let mut graph = match GraphArena::from_formula(
+                &arena,
+                root_idx,
+                &monist_core::graph::EvalConfig::default(),
+                &monist_core::budget::ResourceBudget::default(),
+            ) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return Ok(());
+                }
+            };
             graph.collapse_scc_0_weight();
 
             if *export_smt {
@@ -254,7 +302,13 @@ fn process_repl_command(input: &str, session: &mut ReplSession) {
             let name = parts[1].to_string();
             let formula = parts[2..].join(" ");
             let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
             session.start_proof(name, root_idx);
             eprintln!("[Goal Set] 1 unproven target.");
             show_goal(session);
@@ -322,7 +376,13 @@ fn process_repl_command(input: &str, session: &mut ReplSession) {
             let name = parts[1].to_string();
             let formula = parts[2..].join(" ");
             let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
             session.theorems.push((name.clone(), root_idx));
             eprintln!("Assumed: {}", name.cyan());
         }
@@ -333,9 +393,25 @@ fn process_repl_command(input: &str, session: &mut ReplSession) {
             }
             let formula = parts[1..].join(" ");
             let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
-            let constraints = extract_constraints_aux(&session.arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-            let mut graph = GraphArena::from_constraints(&constraints);
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
+            let mut graph = match GraphArena::from_formula(
+                &session.arena,
+                root_idx,
+                &monist_core::graph::EvalConfig::default(),
+                &monist_core::budget::ResourceBudget::default(),
+            ) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
             graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
                 Ok((_, _, _, _)) => eprintln!("{}", "Stratification successful.".green()),
@@ -352,7 +428,13 @@ fn process_repl_command(input: &str, session: &mut ReplSession) {
             } else {
                 let formula = parts[1..].join(" ");
                 let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
-                let root_idx = parser.parse_formula();
+                let root_idx = match parser.parse_formula() {
+                    Ok(idx) => idx,
+                    Err(e) => {
+                        eprintln!("{}: {}", "Error".red(), e);
+                        return;
+                    }
+                };
                 let constraints = extract_constraints_aux(&session.arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
                 let mut graph = GraphArena::from_constraints(&constraints);
                 eprintln!("{}", "--- Extracting Constraints ---".yellow());
@@ -484,9 +566,25 @@ fn process_repl_command(input: &str, session: &mut ReplSession) {
             }
             let formula = parts[1..].join(" ");
             let mut parser = Parser::with_macros(&formula, &mut session.arena, Some(&session.macros), monist_core::budget::ResourceBudget::default());
-            let root_idx = parser.parse_formula();
-            let constraints = extract_constraints_aux(&session.arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-            let mut graph = GraphArena::from_constraints(&constraints);
+            let root_idx = match parser.parse_formula() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
+            let mut graph = match GraphArena::from_formula(
+                &session.arena,
+                root_idx,
+                &monist_core::graph::EvalConfig::default(),
+                &monist_core::budget::ResourceBudget::default(),
+            ) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    return;
+                }
+            };
             graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
                 Ok((_, _, _, _)) => eprintln!("{}", "Stratification successful. Topologically sound.".green()),

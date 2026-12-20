@@ -20,30 +20,30 @@ pub struct PyEvaluationResult {
 fn evaluate_formula(input: &str) -> PyResult<PyEvaluationResult> {
     let mut arena = FormulaArena::new();
     
-    let parse_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut parser = Parser::new(input, &mut arena, monist_core::budget::ResourceBudget::default());
-        parser.parse_formula()
-    }));
+    let mut parser = Parser::new(input, &mut arena, monist_core::budget::ResourceBudget::default());
+    let id = parser
+        .parse_formula()
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-    let id = match parse_result {
-        Ok(idx) => idx,
-        Err(_) => return Err(pyo3::exceptions::PyValueError::new_err("Failed to parse formula")),
+    let mut graph = GraphArena::from_formula(
+        &arena,
+        id,
+        &monist_core::graph::EvalConfig::default(),
+        &monist_core::budget::ResourceBudget::default(),
+    )
+    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+
+    let eval_ok = graph.evaluate_topology().is_ok();
+    let limits = ExecutionLimits::compute_for_graph(&graph);
+    let (max_k_iterations, mcm) = match limits {
+        Some(l) => (l.max_k_iterations, l.mcm),
+        None => (0, if eval_ok { 0.0 } else { -1.0 }),
     };
 
-    if arena.get(id).is_none() {
-        return Err(pyo3::exceptions::PyValueError::new_err("Failed to parse formula"));
-    }
-
-    let constraints = monist_core::graph::extract_constraints_aux(&arena, id, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);
-    let graph = GraphArena::from_constraints(&constraints);
-
-    let limits = ExecutionLimits::compute_for_graph(&graph)
-        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Graph is empty or unevaluable"))?;
-
     Ok(PyEvaluationResult {
-        is_stratified: limits.mcm >= 0.0,
-        max_k_iterations: limits.max_k_iterations,
-        mcm: limits.mcm,
+        is_stratified: eval_ok,
+        max_k_iterations,
+        mcm,
     })
 }
 

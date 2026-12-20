@@ -1,3 +1,5 @@
+use std::fmt;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ResourceBudget {
     pub max_bytes: usize,
@@ -18,3 +20,22 @@ impl Default for ResourceBudget {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreError {
+    BudgetExceeded(String),
+    NumericOverflow,
+    InvalidFormulaIndex(usize),
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CoreError::BudgetExceeded(msg) => write!(f, "Resource budget exceeded: {}", msg),
+            CoreError::NumericOverflow => write!(f, "Numeric overflow during topological evaluation"),
+            CoreError::InvalidFormulaIndex(idx) => write!(f, "Invalid formula arena index: {}", idx),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}

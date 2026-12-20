@@ -71,7 +71,7 @@ fn main() {
     let _f1 = arena.add(Formula::Atom(Atomic::Mem(n0_var.clone(), n0_var.clone())));
     
     let constraints = vec![
-        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n0_var.clone(), 0), weight: -1, in_comp: true },
+        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n0_var.clone(), 0), weight: -1, in_comp: true, directed: true },
     ];
     let mut graph0 = GraphArena::from_constraints(&constraints);
     session.eval_and_export(&mut graph0, "Num0_Self_Loop");
@@ -82,7 +82,7 @@ fn main() {
     
     let n1_var = Var::Free("Num1".to_string());
     let constraints1 = vec![
-        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n1_var.clone(), 0), weight: -1, in_comp: true },
+        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n1_var.clone(), 0), weight: -1, in_comp: true, directed: true },
     ];
     let mut graph1 = GraphArena::from_constraints(&constraints1);
     session.eval_and_export(&mut graph1, "Num0_in_Num1");

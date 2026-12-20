@@ -62,8 +62,13 @@ fn main() {
 
     // 3. Verifying SMT-LIB Witness for the SPE Boundary
     pb.set_message("Exporting SMT-LIB QF_LIA Topology Witness");
-    let clauses = monist_core::graph::extract_dnf_clauses(&arena_spe, spe_comp, 0, false, &budget, &mut 0);
-    let mut graph = GraphArena::from_constraints(&clauses[0]);
+    let mut graph = GraphArena::from_formula(
+        &arena_spe,
+        spe_comp,
+        &monist_core::graph::EvalConfig::default(),
+        &budget,
+    )
+    .unwrap();
     let (depths, actions, _, _) = graph.evaluate_topology().expect("Topology evaluation failed");
     pb.inc(1);
     pb.finish_with_message("SPE Lawvere Boundary Verification Complete!");

@@ -35,11 +35,11 @@ fn main() {
     // ------------------------------------------------------------
     println!("--- TEST 1: Equality Rewriting (tactic_rw) ---");
     let mut parser = Parser::new("a = b", &mut session.arena, ResourceBudget::default());
-    let hyp_eq = parser.parse_formula();
+    let hyp_eq = parser.parse_formula().unwrap();
     session.theorems.push(("H_ab".to_string(), hyp_eq));
 
     let mut parser = Parser::new("a = c", &mut session.arena, ResourceBudget::default());
-    let target_eq = parser.parse_formula();
+    let target_eq = parser.parse_formula().unwrap();
     session.start_proof("Proof_RW".to_string(), target_eq);
     
     println!("[Initial Goal]");
@@ -56,7 +56,7 @@ fn main() {
     // ------------------------------------------------------------
     println!("--- TEST 2: Simplification (tactic_simp) ---");
     let mut parser = Parser::new("~((a = a) \\/ (b = b))", &mut session.arena, ResourceBudget::default());
-    let target_simp = parser.parse_formula();
+    let target_simp = parser.parse_formula().unwrap();
     session.start_proof("Proof_Simp".to_string(), target_simp);
 
     println!("[Initial Goal]");
@@ -74,7 +74,7 @@ fn main() {
     // ------------------------------------------------------------
     println!("--- TEST 3: T-Functor Elevation (tactic_elevate) ---");
     let mut parser = Parser::new("x = y", &mut session.arena, ResourceBudget::default());
-    let target_elevate = parser.parse_formula();
+    let target_elevate = parser.parse_formula().unwrap();
     session.start_proof("Proof_Elevate".to_string(), target_elevate);
 
     println!("[Initial Goal]");
@@ -92,7 +92,7 @@ fn main() {
     // ------------------------------------------------------------
     println!("--- TEST 4: 0-Weight Loop Contraction (tactic_collapse_loop) ---");
     let mut parser = Parser::new("(x = y) /\\ (y = x)", &mut session.arena, ResourceBudget::default());
-    let target_loop = parser.parse_formula();
+    let target_loop = parser.parse_formula().unwrap();
     session.start_proof("Proof_Collapse".to_string(), target_loop);
 
     println!("[Initial Goal]");
@@ -109,7 +109,7 @@ fn main() {
     // ------------------------------------------------------------
     println!("--- TEST 5: Strongly Cantorian Cut (tactic_sc_cut) ---");
     let mut parser = Parser::new("z in S", &mut session.arena, ResourceBudget::default());
-    let target_sc = parser.parse_formula();
+    let target_sc = parser.parse_formula().unwrap();
     session.start_proof("Proof_SCCut".to_string(), target_sc);
 
     println!("[Initial Goal]");

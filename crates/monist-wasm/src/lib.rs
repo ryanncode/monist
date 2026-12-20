@@ -2,7 +2,7 @@ use wasm_bindgen::prelude::*;
 use monist_parser::parser::Parser;
 use monist_core::ast::FormulaArena;
 use monist_core::graph::GraphArena;
-use monist_core::eval::{ExecutionLimits, evaluate_clause, EvalResult};
+use monist_core::eval::ExecutionLimits;
 use monist_core::smt::export_smt_lib;
 use monist_core::budget::ResourceBudget;
 
@@ -29,66 +29,44 @@ impl EvaluationResult {
 
 #[wasm_bindgen]
 pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let budget = ResourceBudget::default();
-        let mut arena = FormulaArena::new();
-        let mut parser = Parser::new(input, &mut arena, budget);
-        let formula_idx = parser.parse_formula();
+    let budget = ResourceBudget::default();
+    let cfg = monist_core::graph::EvalConfig::default();
+    let mut arena = FormulaArena::new();
+    let mut parser = Parser::new(input, &mut arena, budget);
+    let formula_idx = parser
+        .parse_formula()
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-        let mut edge_count = 0;
-        let constraints = monist_core::graph::extract_constraints_aux(&arena, formula_idx, 0, false, &budget, &mut edge_count);
-        let graph = GraphArena::from_constraints(&constraints);
+    let mut graph = GraphArena::from_formula(&arena, formula_idx, &cfg, &budget)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-        let limits = ExecutionLimits::compute_for_graph(&graph)
-            .ok_or_else(|| JsValue::from_str("Numeric Overflow in Execution Limits DP"))?;
+    let eval_res = graph.evaluate_topology();
+    let is_stratified = eval_res.is_ok();
+    let limits = ExecutionLimits::compute_for_graph(&graph);
+    let (max_k_iterations, mcm) = match limits {
+        Some(l) => (l.max_k_iterations, l.mcm),
+        None => (0, if is_stratified { 0.0 } else { -1.0 }),
+    };
 
-        let is_stratified = limits.mcm >= 0.0;
-        
-        // Evaluate to get success depths or negative cycle
-        let edges = graph.edges.iter().map(|(u, v, w, in_comp)| {
-            monist_core::graph::Edge {
-                source: graph.vars[*u].clone(),
-                target: graph.vars[*v].clone(),
-                weight: *w,
-                in_comp: *in_comp,
-            }
-        }).collect::<Vec<_>>();
-        
-        let eval_res = evaluate_clause(&edges);
-        let (collision_trace, success_depths) = match eval_res {
-            EvalResult::NegativeCycle => (Some("Negative Cycle Detected"), None),
-            EvalResult::NumericOverflow => panic!("Numeric Overflow during evaluation"),
-            EvalResult::Success(depths) => {
-                let just_depths: Vec<i32> = depths.iter().map(|(_, d)| *d).collect();
-                (None, Some(just_depths))
-            }
-        };
-        
-        let depths_ref = success_depths.as_deref();
+    let (collision_trace, sc_actions, success_depths) = match &eval_res {
+        Ok((depths, actions, _, _)) => (None, actions.clone(), Some(depths.clone())),
+        Err(trace) => (Some(trace.clone()), Vec::new(), None),
+    };
 
-        let smt_witness = export_smt_lib(&graph, input, collision_trace, &[], depths_ref);
+    let smt_witness = export_smt_lib(
+        &graph,
+        input,
+        collision_trace.as_deref(),
+        &sc_actions,
+        success_depths.as_deref(),
+    );
 
-        Ok::<_, JsValue>(EvaluationResult {
-            is_stratified,
-            max_k_iterations: limits.max_k_iterations,
-            mcm: limits.mcm,
-            smt_witness,
-        })
-    }));
-
-    match result {
-        Ok(res) => res,
-        Err(err) => {
-            let msg = if let Some(s) = err.downcast_ref::<&str>() {
-                s.to_string()
-            } else if let Some(s) = err.downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "Unknown panic in parser.".to_string()
-            };
-            Err(JsValue::from_str(&format!("Syntax/Parse Error: {}", msg)))
-        }
-    }
+    Ok(EvaluationResult {
+        is_stratified,
+        max_k_iterations,
+        mcm,
+        smt_witness,
+    })
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -214,24 +192,14 @@ impl ReplWasmSession {
                     let name = parts[1].to_string();
                     let target_str = parts[2..].join(" ");
                     let budget = ResourceBudget::default();
-                    let parse_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut parser = Parser::with_macros(&target_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
-                        parser.parse_formula()
-                    }));
-                    match parse_result {
+                    let mut parser = Parser::with_macros(&target_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
+                    match parser.parse_formula() {
                         Ok(target_idx) => {
                             self.inner.start_proof(name.clone(), target_idx);
                             output_lines.push(format!("Starting proof of {}", name));
                         }
                         Err(e) => {
-                            let msg = if let Some(s) = e.downcast_ref::<&str>() {
-                                s.to_string()
-                            } else if let Some(s) = e.downcast_ref::<String>() {
-                                s.clone()
-                            } else {
-                                "Parse error in formula.".to_string()
-                            };
-                            error_msg = Some(format!("Syntax Error: {}", msg));
+                            error_msg = Some(e.to_string());
                             success = false;
                         }
                     }
@@ -245,24 +213,14 @@ impl ReplWasmSession {
                     let name = parts[1].to_string();
                     let formula_str = parts[2..].join(" ");
                     let budget = ResourceBudget::default();
-                    let parse_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut parser = Parser::with_macros(&formula_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
-                        parser.parse_formula()
-                    }));
-                    match parse_result {
+                    let mut parser = Parser::with_macros(&formula_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
+                    match parser.parse_formula() {
                         Ok(root_idx) => {
                             self.inner.theorems.push((name.clone(), root_idx));
                             output_lines.push(format!("Axiom {} added.", name));
                         }
                         Err(e) => {
-                            let msg = if let Some(s) = e.downcast_ref::<&str>() {
-                                s.to_string()
-                            } else if let Some(s) = e.downcast_ref::<String>() {
-                                s.clone()
-                            } else {
-                                "Parse error in formula.".to_string()
-                            };
-                            error_msg = Some(format!("Syntax Error: {}", msg));
+                            error_msg = Some(e.to_string());
                             success = false;
                         }
                     }
@@ -446,7 +404,7 @@ impl ReplWasmSession {
     pub fn start_proof(&mut self, name: String, target_str: String) -> Result<(), JsValue> {
         let budget = ResourceBudget::default();
         let mut parser = Parser::with_macros(&target_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
-        let target_idx = parser.parse_formula();
+        let target_idx = parser.parse_formula().map_err(|e| JsValue::from_str(&e.to_string()))?;
         self.inner.start_proof(name, target_idx);
         Ok(())
     }

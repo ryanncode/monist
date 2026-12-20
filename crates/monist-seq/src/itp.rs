@@ -39,7 +39,7 @@ impl ReplSession {
             Some(&self.macros),
             monist_core::budget::ResourceBudget::default(),
         );
-        let root_idx = parser.parse_formula();
+        let root_idx = parser.parse_formula().map_err(|e| e.to_string())?;
         self.macros.insert(name, (params, root_idx));
         Ok(())
     }
@@ -420,7 +420,7 @@ impl ReplSession {
             Some(&self.macros),
             ResourceBudget::default(),
         );
-        let parsed_idx = parser.parse_formula();
+        let parsed_idx = parser.parse_formula().map_err(|e| e.to_string())?;
 
         let current_goal = state.goals.remove(0);
 

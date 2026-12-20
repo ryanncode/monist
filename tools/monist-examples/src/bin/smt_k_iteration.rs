@@ -12,7 +12,7 @@ fn main() {
 
     let mut arena = FormulaArena::new();
     let mut parser = Parser::new(formula_str, &mut arena, monist_core::budget::ResourceBudget::default());
-    let root_idx = parser.parse_formula();
+    let root_idx = parser.parse_formula().unwrap();
 
     // 2. Extract into Constraints
     let constraints = extract_constraints_aux(&arena, root_idx, 0, false, &monist_core::budget::ResourceBudget::default(), &mut 0);

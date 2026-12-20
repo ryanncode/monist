@@ -11,7 +11,7 @@ fn main() {
     println!("Theorem: {}", formula);
 
     let mut parser = Parser::new(formula, &mut repl.arena, budget);
-    let target = parser.parse_formula();
+    let target = parser.parse_formula().unwrap();
 
     repl.start_proof("Subset_Trans".to_string(), target);
 
