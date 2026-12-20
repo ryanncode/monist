@@ -3,31 +3,49 @@ name = "monist-bench-gpu"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+# Legacy OpenCL prototype benchmarks quarantined behind explicit opt-in feature
+experimental-ocl = ["dep:ocl"]
+
 [dependencies]
 monist-core = { path = "../../crates/monist-core" }
 monist-comb = { path = "../../crates/monist-comb" }
 monist-macros = { path = "../../crates/monist-macros" }
-ocl = "0.19"
+ocl = { version = "0.19", optional = true }
 
 [dev-dependencies]
 criterion = "0.5"
 
 [[bench]]
+name = "wgpu_reduction"
+harness = false
+
+[[bench]]
 name = "ocl_bridge"
 harness = false
+required-features = ["experimental-ocl"]
 
 [[bench]]
 name = "holographic_swarm"
 harness = false
+required-features = ["experimental-ocl"]
 
 [[bench]]
 name = "latbol_simulation"
 harness = false
+required-features = ["experimental-ocl"]
 
 [[bench]]
 name = "discrete_gpu_dispatch"
 harness = false
+required-features = ["experimental-ocl"]
 
 [[bench]]
 name = "knaster_tarski"
 harness = false
+required-features = ["experimental-ocl"]
+
+[[bin]]
+name = "list_gpus"
+required-features = ["experimental-ocl"]

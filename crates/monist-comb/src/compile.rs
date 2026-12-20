@@ -1,10 +1,16 @@
 use crate::ir::Comb;
 use monist_core::ast::{Atomic, Formula, FormulaArena, Var};
+use monist_core::budget::ResourceBudget;
+use monist_core::eval::ExecutionLimits;
+use monist_core::graph::{EvalConfig, GraphArena};
 use std::collections::HashMap;
 
 pub struct Compiler<'a> {
     arena: &'a FormulaArena,
-    min_levels: HashMap<String, i32>,
+    /// Minimum required level keyed by `(var_name, binder_id)` so shadowed bound
+    /// variables across nested quantifiers never collide (`0` = free variable).
+    min_levels: HashMap<(String, usize), i32>,
+    next_binder_id: usize,
 }
 
 impl<'a> Compiler<'a> {
@@ -12,45 +18,85 @@ impl<'a> Compiler<'a> {
         Self {
             arena,
             min_levels: HashMap::new(),
+            next_binder_id: 1,
         }
     }
 
     pub fn compile(&mut self, root: usize) -> Comb {
-        // Step 1: Extract constraints to compute execution limits
-        let budget = monist_core::budget::ResourceBudget::default();
-        let mut edge_count = 0;
-        let constraints = monist_core::graph::extract_constraints_aux(self.arena, root, 0, false, &budget, &mut edge_count);
-        let graph = monist_core::graph::GraphArena::from_constraints(&constraints);
-        let limits = monist_core::eval::ExecutionLimits::compute_for_graph(&graph);
+        // Step 1: Extract canonical constraints under EvalConfig::default()
+        let budget = ResourceBudget::default();
+        let limits = GraphArena::from_formula(self.arena, root, &EvalConfig::default(), &budget)
+            .ok()
+            .and_then(|graph| ExecutionLimits::compute_for_graph(&graph));
 
-        // Step 2: Compute min req levels for T-weaking
+        // Step 2: Compute scoped min required levels for T-weaking
         self.min_levels.clear();
-        self.compute_min_levels(root, 0, &mut Vec::new());
+        self.next_binder_id = 1;
+        let mut binder_ids = HashMap::new();
+        self.assign_binder_ids(root, &mut binder_ids);
+        self.compute_min_levels(root, 0, &mut Vec::new(), &binder_ids);
 
-        // Step 3: Compile with env
-        let compiled = self.compile_with_env(root, 0, &mut Vec::new());
+        // Step 3: Compile with scoped binder environment
+        let compiled = self.compile_with_env(root, 0, &mut Vec::new(), &binder_ids);
 
         // Step 4: Map ExecutionLimits into the IR
         if let Some(lim) = limits {
-            Comb::Limit(
-                lim.max_k_iterations,
-                lim.mcm.to_string(),
-                Box::new(compiled),
-            )
+            Comb::Limit(lim.max_k_iterations, lim.mcm.to_string(), Box::new(compiled))
         } else {
             compiled
         }
     }
 
-    fn compute_min_levels(&mut self, root: usize, expected_level: i32, env: &mut Vec<String>) {
-        let formula = self.arena.get(root).expect("Invalid formula index");
+    fn assign_binder_ids(&mut self, root: usize, binder_ids: &mut HashMap<usize, usize>) {
+        let Some(formula) = self.arena.get(root) else {
+            return;
+        };
+        match formula {
+            Formula::Atom(_) => {}
+            Formula::Neg(inner) => self.assign_binder_ids(*inner, binder_ids),
+            Formula::Conj(l, r) | Formula::Disj(l, r) | Formula::Impl(l, r) => {
+                self.assign_binder_ids(*l, binder_ids);
+                self.assign_binder_ids(*r, binder_ids);
+            }
+            Formula::Univ(_, _, inner) | Formula::Exist(_, _, inner) | Formula::Comp(_, _, inner) => {
+                let id = self.next_binder_id;
+                self.next_binder_id += 1;
+                binder_ids.insert(root, id);
+                self.assign_binder_ids(*inner, binder_ids);
+            }
+        }
+    }
+
+    fn resolve_var_key(var: &Var, env: &[(String, usize)]) -> (String, usize) {
+        match var {
+            Var::Free(name) => (name.clone(), 0),
+            Var::Bound(idx) => {
+                if let Some(pos) = env.len().checked_sub(1 + *idx) {
+                    env[pos].clone()
+                } else {
+                    (format!("b{}", idx), 0)
+                }
+            }
+        }
+    }
+
+    fn compute_min_levels(
+        &mut self,
+        root: usize,
+        expected_level: i32,
+        env: &mut Vec<(String, usize)>,
+        binder_ids: &HashMap<usize, usize>,
+    ) {
+        let Some(formula) = self.arena.get(root) else {
+            return;
+        };
         match formula {
             Formula::Atom(atomic) => match atomic {
-                Atomic::Eq(v1, v2) | Atomic::Lt(v1, v2) | Atomic::QProj1(v1, v2) | Atomic::QProj2(v1, v2) => {
+                Atomic::Eq(v1, v2) | Atomic::QProj1(v1, v2) | Atomic::QProj2(v1, v2) => {
                     self.register_var_req(v1, expected_level, env);
                     self.register_var_req(v2, expected_level, env);
                 }
-                Atomic::Mem(v1, v2) => {
+                Atomic::Mem(v1, v2) | Atomic::Lt(v1, v2) => {
                     self.register_var_req(v1, expected_level - 1, env);
                     self.register_var_req(v2, expected_level, env);
                 }
@@ -60,77 +106,81 @@ impl<'a> Compiler<'a> {
                     self.register_var_req(v3, expected_level, env);
                 }
             },
-            Formula::Neg(inner) => self.compute_min_levels(*inner, expected_level, env),
-            Formula::Conj(l, r) | Formula::Disj(l, r) => {
-                self.compute_min_levels(*l, expected_level, env);
-                self.compute_min_levels(*r, expected_level, env);
+            Formula::Neg(inner) => self.compute_min_levels(*inner, expected_level, env, binder_ids),
+            Formula::Conj(l, r) | Formula::Disj(l, r) | Formula::Impl(l, r) => {
+                self.compute_min_levels(*l, expected_level, env, binder_ids);
+                self.compute_min_levels(*r, expected_level, env, binder_ids);
             }
-            Formula::Impl(l, r) => {
-                self.compute_min_levels(*l, expected_level - 1, env);
-                self.compute_min_levels(*r, expected_level - 1, env);
-            }
-            Formula::Univ(_level, var_name, inner)
-            | Formula::Exist(_level, var_name, inner)
-            | Formula::Comp(_level, var_name, inner) => {
-                env.push(var_name.clone());
-                self.compute_min_levels(*inner, expected_level, env);
+            Formula::Univ(_, var_name, inner)
+            | Formula::Exist(_, var_name, inner)
+            | Formula::Comp(_, var_name, inner) => {
+                let bid = *binder_ids.get(&root).unwrap_or(&0);
+                env.push((var_name.clone(), bid));
+                self.compute_min_levels(*inner, expected_level, env, binder_ids);
                 env.pop();
             }
         }
     }
 
-    fn register_var_req(&mut self, var: &Var, req: i32, env: &[String]) {
-        let name = match var {
-            Var::Free(name) => name.clone(),
-            Var::Bound(idx) => env[env.len() - 1 - *idx].clone(),
-        };
-        let current_min = self.min_levels.entry(name).or_insert(req);
+    fn register_var_req(&mut self, var: &Var, req: i32, env: &[(String, usize)]) {
+        let key = Self::resolve_var_key(var, env);
+        let current_min = self.min_levels.entry(key).or_insert(req);
         if req < *current_min {
             *current_min = req;
         }
     }
 
-    fn compile_with_env(&self, root: usize, expected_level: i32, env: &mut Vec<String>) -> Comb {
-        let formula = self.arena.get(root).expect("Invalid formula index");
+    fn compile_with_env(
+        &self,
+        root: usize,
+        expected_level: i32,
+        env: &mut Vec<(String, usize)>,
+        binder_ids: &HashMap<usize, usize>,
+    ) -> Comb {
+        let Some(formula) = self.arena.get(root) else {
+            return Comb::Terminal(format!("INVALID_NODE_{}", root));
+        };
         match formula {
             Formula::Atom(atomic) => self.compile_atomic(atomic, expected_level, env),
             Formula::Neg(inner) => {
-                Comb::Neg.app(self.compile_with_env(*inner, expected_level, env))
+                Comb::Neg.app(self.compile_with_env(*inner, expected_level, env, binder_ids))
             }
             Formula::Conj(l, r) => Comb::Conj
-                .app(self.compile_with_env(*l, expected_level, env))
-                .app(self.compile_with_env(*r, expected_level, env)),
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
             Formula::Disj(l, r) => Comb::Disj
-                .app(self.compile_with_env(*l, expected_level, env))
-                .app(self.compile_with_env(*r, expected_level, env)),
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
             Formula::Impl(l, r) => Comb::Impl
-                .app(self.compile_with_env(*l, expected_level - 1, env))
-                .app(self.compile_with_env(*r, expected_level - 1, env)),
-            Formula::Univ(_level, var_name, inner) => {
-                env.push(var_name.clone());
-                let inner_comb = self.compile_with_env(*inner, expected_level, env);
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
+            Formula::Univ(_, var_name, inner) => {
+                let bid = *binder_ids.get(&root).unwrap_or(&0);
+                env.push((var_name.clone(), bid));
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
                 let abstracted = inner_comb.abstract_var(var_name);
                 Comb::Forall.app(abstracted)
             }
-            Formula::Exist(_level, var_name, inner) => {
-                env.push(var_name.clone());
-                let inner_comb = self.compile_with_env(*inner, expected_level, env);
+            Formula::Exist(_, var_name, inner) => {
+                let bid = *binder_ids.get(&root).unwrap_or(&0);
+                env.push((var_name.clone(), bid));
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
                 let abstracted = inner_comb.abstract_var(var_name);
                 Comb::Var("Exists".to_string()).app(abstracted)
             }
-            Formula::Comp(_level, var_name, inner) => {
-                env.push(var_name.clone());
-                let inner_comb = self.compile_with_env(*inner, expected_level, env);
+            Formula::Comp(_, var_name, inner) => {
+                let bid = *binder_ids.get(&root).unwrap_or(&0);
+                env.push((var_name.clone(), bid));
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
-                // Comprehension {x | P(x)} translates to an abstraction over x of P(x)
                 inner_comb.abstract_var(var_name)
             }
         }
     }
 
-    fn compile_atomic(&self, atomic: &Atomic, expected_level: i32, env: &[String]) -> Comb {
+    fn compile_atomic(&self, atomic: &Atomic, expected_level: i32, env: &[(String, usize)]) -> Comb {
         match atomic {
             Atomic::Eq(v1, v2) => {
                 let cv1 = self.compile_var(v1, expected_level, env);
@@ -143,7 +193,7 @@ impl<'a> Compiler<'a> {
                 Comb::Mem.app(cv1).app(cv2)
             }
             Atomic::Lt(v1, v2) => {
-                let cv1 = self.compile_var(v1, expected_level, env);
+                let cv1 = self.compile_var(v1, expected_level - 1, env);
                 let cv2 = self.compile_var(v2, expected_level, env);
                 Comb::Var("Lt".to_string()).app(cv1).app(cv2)
             }
@@ -178,17 +228,11 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn compile_var(&self, var: &Var, expected_level: i32, env: &[String]) -> Comb {
-        let name = match var {
-            Var::Free(n) => n.clone(),
-            Var::Bound(idx) => env[env.len() - 1 - *idx].clone(),
-        };
+    fn compile_var(&self, var: &Var, expected_level: i32, env: &[(String, usize)]) -> Comb {
+        let key = Self::resolve_var_key(var, env);
+        let mut comb = Comb::Var(key.0.clone());
 
-        let mut comb = Comb::Var(name.clone());
-
-        // T-Weaking Algorithm
-        // Inject T operators if the required expected_level is higher than the base min_level
-        if let Some(&min_lvl) = self.min_levels.get(&name) {
+        if let Some(&min_lvl) = self.min_levels.get(&key) {
             if expected_level > min_lvl {
                 let diff = expected_level - min_lvl;
                 for _ in 0..diff {
@@ -209,7 +253,6 @@ mod tests {
     #[test]
     fn test_compile_formula() {
         let mut arena = FormulaArena::new();
-        // Compile a simple formula: {x | x in y} -> Should translate to an abstraction over x
         let inner = arena.add(Formula::Atom(Atomic::Mem(
             Var::Free("x".to_string()),
             Var::Free("y".to_string()),
@@ -219,7 +262,6 @@ mod tests {
         let mut compiler = Compiler::new(&arena);
         let result = compiler.compile(comp);
 
-        // Check that Limits wrapper is applied correctly and C Mem y is produced.
         match result {
             Comb::Limit(_, _, inner) => {
                 assert_eq!(
@@ -235,13 +277,9 @@ mod tests {
     fn test_t_weaking() {
         let mut arena = FormulaArena::new();
         // Formula: x = y => x in y
-        // root level = 0
-        // Left side (x = y) at level -1: x expected at -1, y expected at -1
-        // Right side (x in y) at level -1: x expected at -2, y expected at -1
-        // x min level = -2.
-        // Left side x needs level -1, so it gets 1 T-operator: T x
-        // Right side x needs level -2, so 0 T-operators: x
-
+        // Left side (x = y) at level 0: x expected at 0, y expected at 0
+        // Right side (x in y) at level 0: x expected at -1, y expected at 0
+        // x min level = -1, so left side x gets 1 T-operator: T x.
         let eq = arena.add(Formula::Atom(Atomic::Eq(
             Var::Free("x".to_string()),
             Var::Free("y".to_string()),
@@ -263,7 +301,6 @@ mod tests {
                 };
                 assert_eq!(*impl_op, Comb::Impl);
 
-                // Left side: Eq (T x) y
                 assert_eq!(
                     *left_eq,
                     Comb::Eq
@@ -271,7 +308,6 @@ mod tests {
                         .app(Comb::Var("y".to_string()))
                 );
 
-                // Right side: Mem x y
                 assert_eq!(
                     *r1,
                     Comb::Mem
@@ -281,5 +317,13 @@ mod tests {
             }
             _ => panic!("Expected Limit wrapper"),
         }
+    }
+
+    #[test]
+    fn test_open_bound_var_does_not_panic() {
+        let mut arena = FormulaArena::new();
+        let atom = arena.add(Formula::Atom(Atomic::Eq(Var::Bound(5), Var::Free("y".into()))));
+        let mut compiler = Compiler::new(&arena);
+        let _ = compiler.compile(atom);
     }
 }

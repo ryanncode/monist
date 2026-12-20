@@ -1,42 +1,61 @@
-use std::mem::MaybeUninit;
+use bytemuck::Zeroable;
 
-/// A wrapper around uninitialized memory that explicitly stabilizes it to a semantic zero.
-/// This prevents model checkers (like RustMC) from stalling on `undef` LLVM values by
-/// enforcing explicit zero-initialization before the read.
-pub struct StabilizedArena<T> {
-    data: Vec<MaybeUninit<T>>,
+/// A memory arena whose backing storage is deterministically zero-initialized
+/// for types where the all-zero bit pattern is strictly valid (`bytemuck::Zeroable`).
+///
+/// Bounding `T: Zeroable + Copy` eliminates safe-Rust undefined behavior from
+/// zeroing non-zeroable types (references, `NonZero*`, `bool`, or `Drop` types)
+/// while guaranteeing no `undef` reads for bounded model checkers.
+pub struct StabilizedArena<T: Zeroable + Copy> {
+    data: Vec<T>,
 }
 
-impl<T> StabilizedArena<T> {
-    /// Creates a new uninitialized arena with the given capacity.
+impl<T: Zeroable + Copy> StabilizedArena<T> {
+    /// Creates a deterministically zero-initialized arena with `capacity` slots.
     pub fn new(capacity: usize) -> Self {
-        let mut data = Vec::with_capacity(capacity);
-        // We model RustMC's behavior by explicitly filling allocations with a known state,
-        // specifically zeroing out the bytes. This transforms uninitialized memory
-        // into a safe semantic zero for the model checker.
-        unsafe {
-            let ptr = data.as_mut_ptr() as *mut u8;
-            std::ptr::write_bytes(ptr, 0, capacity * std::mem::size_of::<T>());
-            data.set_len(capacity);
+        Self {
+            data: vec![T::zeroed(); capacity],
         }
-        Self { data }
     }
 
-    /// Read an element from the arena. The explicit zeroing guarantees no `undef` read.
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    /// Reads an element from the arena.
     pub fn read(&self, index: usize) -> Option<&T> {
-        if index < self.data.len() {
-            // Safety: The memory was explicitly zeroed during allocation,
-            // avoiding LLVM undef behavior during model checking.
-            unsafe { Some(self.data[index].assume_init_ref()) }
-        } else {
-            None
-        }
+        self.data.get(index)
     }
 
-    /// Write an element into the arena.
-    pub fn write(&mut self, index: usize, value: T) {
-        if index < self.data.len() {
-            self.data[index].write(value);
+    /// Writes an element into the arena. Returns `true` if `index` was in bounds.
+    pub fn write(&mut self, index: usize, value: T) -> bool {
+        if let Some(slot) = self.data.get_mut(index) {
+            *slot = value;
+            true
+        } else {
+            false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_stabilized_arena_zero_init_and_rw() {
+        let mut arena: StabilizedArena<u64> = StabilizedArena::new(4);
+        assert_eq!(arena.len(), 4);
+        assert_eq!(arena.read(0), Some(&0));
+        assert_eq!(arena.read(3), Some(&0));
+        assert_eq!(arena.read(4), None);
+
+        assert!(arena.write(2, 42));
+        assert!(!arena.write(9, 99));
+        assert_eq!(arena.read(2), Some(&42));
     }
 }

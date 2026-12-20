@@ -67,8 +67,76 @@ impl Comb {
                         .app(right.abstract_var(var))
                 }
             }
-            _ => Comb::K.app(self), // Unreachable due to earlier check, but kept for completeness
+            Comb::Limit(k, m, inner) => Comb::Limit(k, m, Box::new(inner.abstract_var(var))),
+            Comb::Susp(k, inner) => Comb::Susp(k, Box::new(inner.abstract_var(var))),
+            _ => Comb::K.app(self),
         }
+    }
+
+    /// Performs a single SKI/B/C/T/Susp β-reduction step (1-to-1 parity with `UntypedComb.reduceStep`).
+    pub fn reduce_step(&self) -> Option<Comb> {
+        match self {
+            Comb::App(f, x) => match &**f {
+                Comb::I => Some((**x).clone()),
+                Comb::T => Some((**x).clone()),
+                Comb::App(ff, a) => match &**ff {
+                    Comb::K => Some((**a).clone()),
+                    Comb::App(fff, p) => match &**fff {
+                        Comb::S => Some(
+                            (**p)
+                                .clone()
+                                .app((**x).clone())
+                                .app((**a).clone().app((**x).clone())),
+                        ),
+                        Comb::B => Some((**p).clone().app((**a).clone().app((**x).clone()))),
+                        Comb::C => Some((**p).clone().app((**x).clone()).app((**a).clone())),
+                        _ => {
+                            if let Some(f2) = f.reduce_step() {
+                                Some(f2.app((**x).clone()))
+                            } else {
+                                x.reduce_step().map(|x2| (**f).clone().app(x2))
+                            }
+                        }
+                    },
+                    _ => {
+                        if let Some(f2) = f.reduce_step() {
+                            Some(f2.app((**x).clone()))
+                        } else {
+                            x.reduce_step().map(|x2| (**f).clone().app(x2))
+                        }
+                    }
+                },
+                _ => {
+                    if let Some(f2) = f.reduce_step() {
+                        Some(f2.app((**x).clone()))
+                    } else {
+                        x.reduce_step().map(|x2| (**f).clone().app(x2))
+                    }
+                }
+            },
+            Comb::Susp(0, _) => Some(Comb::Terminal("THUNK_BUDGET_EXHAUSTED".to_string())),
+            Comb::Susp(k, inner) => match inner.reduce_step() {
+                Some(inner2) => Some(Comb::Susp(k - 1, Box::new(inner2))),
+                None => Some((**inner).clone()),
+            },
+            Comb::Limit(_, _, inner) => Some((**inner).clone()),
+            _ => None,
+        }
+    }
+
+    /// Bounded combinator normalization halting cleanly at `k_limit` (mirrors `UntypedComb.normalize`).
+    pub fn normalize(self, k_limit: usize) -> Comb {
+        let mut curr = self;
+        for step in 0..k_limit {
+            match curr.reduce_step() {
+                Some(next) => curr = next,
+                None => return curr,
+            }
+            if step + 1 == k_limit && curr.reduce_step().is_some() {
+                return Comb::Terminal(format!("K_ITERATION_HALT (Energy Released: {})", k_limit));
+            }
+        }
+        curr
     }
 }
 
@@ -171,5 +239,40 @@ mod tests {
         // \x. x y -> right=y, left=x -> left contains, right doesn't -> C (\x. x) y -> C I y.
         // So \x. (x y) z -> left = x y, right = z -> C (\x. x y) z -> C (C I y) z
         assert_eq!(abs, Comb::C.app(Comb::C.app(Comb::I).app(y)).app(z));
+    }
+
+    #[test]
+    fn test_abstract_over_limit_and_susp() {
+        let x = Comb::Var("x".to_string());
+        let lim = Comb::Limit(10, "0".to_string(), Box::new(x.clone()));
+        assert_eq!(
+            lim.abstract_var("x"),
+            Comb::Limit(10, "0".to_string(), Box::new(Comb::I))
+        );
+
+        let susp = Comb::Susp(5, Box::new(x));
+        assert_eq!(susp.abstract_var("x"), Comb::Susp(5, Box::new(Comb::I)));
+    }
+
+    #[test]
+    fn test_cpu_ski_normalization_and_thunk_budget() {
+        let term = Comb::S
+            .app(Comb::K)
+            .app(Comb::K)
+            .app(Comb::Var("z".to_string()));
+        assert_eq!(term.normalize(100), Comb::Var("z".to_string()));
+
+        let exhausted = Comb::Susp(0, Box::new(Comb::I.app(Comb::Var("a".to_string()))));
+        assert_eq!(
+            exhausted.normalize(10),
+            Comb::Terminal("THUNK_BUDGET_EXHAUSTED".to_string())
+        );
+
+        let omega = Comb::S.app(Comb::I).app(Comb::I);
+        let div = omega.clone().app(omega);
+        assert_eq!(
+            div.normalize(10),
+            Comb::Terminal("K_ITERATION_HALT (Energy Released: 10)".to_string())
+        );
     }
 }

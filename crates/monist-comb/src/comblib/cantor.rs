@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn test_power_set_combinator() {
-        let u_set = Comb::K.app(Comb::I);
+        let u_set = crate::comblib::hailperin::universal_set();
         let p_u = power_set(u_set);
         assert!(matches!(p_u, Comb::App(_, _)));
     }

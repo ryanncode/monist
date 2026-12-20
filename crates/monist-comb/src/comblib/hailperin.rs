@@ -8,10 +8,10 @@ use crate::ir::Comb;
 /// Every stratified set builder can be compiled into a combination of these 8 operators.
 
 /// 1. Universal Set: V = {x | x = x}
-/// Represented as a combinator predicate returning true for all inputs.
+/// Represented as a combinator predicate returning Church `true` (`K`) for all inputs:
+/// `\x. K` = `K K`. (Note: `K I` is Church `false` `\a b. b`.)
 pub fn universal_set() -> Comb {
-    // \x. True (K I)
-    Comb::K.app(Comb::I)
+    Comb::K.app(Comb::K)
 }
 
 /// 2. Set Intersection: A ∩ B = {x | x ∈ A ∧ x ∈ B}
@@ -83,6 +83,10 @@ mod tests {
     #[test]
     fn test_hailperin_basis_compilation() {
         let v_set = universal_set();
+        // Verify V applied to any element returns Church true (`K`), selecting the first branch:
+        let check = v_set.clone().app(v("anything")).app(v("true_branch")).app(v("false_branch"));
+        assert_eq!(check.normalize(32), v("true_branch"));
+
         let empty_set = set_complement(v_set.clone());
         let intersected = set_intersection(v_set, empty_set);
         assert!(matches!(intersected, Comb::App(_, _)));

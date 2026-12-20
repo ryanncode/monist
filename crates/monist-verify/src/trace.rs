@@ -1,12 +1,21 @@
-/// Mock interface simulating RustMC's tracking of LLVM memory intrinsics over untyped memory arenas.
-/// This translates operations into explicitly typed 64-bit word sequences for the HVM2 backend.
+/// Safe prototype tracker modeling word-aligned memory operation logs
+/// (`memcpyopt` / `ipsccp`) without performing unaligned raw pointer dereferences.
 pub struct IntrinsicTracker {
     pub ops: Vec<MemoryOp>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryOp {
-    MemCpyOpt { src: usize, dest: usize, len: usize },
-    IpSccp { ptr: usize, value: u64 },
+    MemCpyOpt {
+        src: usize,
+        dest: usize,
+        len: usize,
+        promoted_words: usize,
+    },
+    IpSccp {
+        ptr: usize,
+        value: u64,
+    },
 }
 
 impl IntrinsicTracker {
@@ -14,26 +23,19 @@ impl IntrinsicTracker {
         Self { ops: Vec::new() }
     }
 
-    /// Simulates intercepting `memcpyopt` pass to promote mixed-size accesses into 64-bit words.
-    /// This enables explicit physical memory layout tracking of the combinator net by the model checker.
+    /// Records a 64-bit word-promoted copy range cleanly using integer addresses
+    /// (zero `unsafe` pointer arithmetic).
     pub fn track_memcpyopt(&mut self, src: *const u8, dest: *mut u8, len: usize) {
+        let promoted_words = len / std::mem::size_of::<u64>();
         self.ops.push(MemoryOp::MemCpyOpt {
             src: src as usize,
             dest: dest as usize,
             len,
+            promoted_words,
         });
-
-        // Simulating the promotion to 64-bit words as required by HVM2 backend
-        let words = len / 8;
-        for i in 0..words {
-            // Simulating tracking of each 64-bit chunk
-            let _src_word = unsafe { (src as *const u64).add(i) };
-            let _dest_word = unsafe { (dest as *mut u64).add(i) };
-        }
     }
 
-    /// Simulates the Interprocedural Sparse Conditional Constant Propagation (IPSCCP) pass
-    /// tracking over the memory layout.
+    /// Records a constant-propagation store into a tracked 64-bit slot.
     pub fn track_ipsccp(&mut self, ptr: *mut u64, value: u64) {
         self.ops.push(MemoryOp::IpSccp {
             ptr: ptr as usize,
@@ -45,5 +47,30 @@ impl IntrinsicTracker {
 impl Default for IntrinsicTracker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_intrinsic_tracker_safe_logging() {
+        let src = [1u8; 24];
+        let mut dst = [0u8; 24];
+        let mut slot = 0u64;
+        let mut tracker = IntrinsicTracker::new();
+
+        tracker.track_memcpyopt(src.as_ptr(), dst.as_mut_ptr(), src.len());
+        tracker.track_ipsccp(&mut slot as *mut u64, 0xCAFE);
+
+        assert_eq!(tracker.ops.len(), 2);
+        match tracker.ops[0] {
+            MemoryOp::MemCpyOpt { promoted_words, len, .. } => {
+                assert_eq!(len, 24);
+                assert_eq!(promoted_words, 3);
+            }
+            _ => panic!("Expected MemCpyOpt"),
+        }
     }
 }
