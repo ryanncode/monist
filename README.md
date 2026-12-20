@@ -1,6 +1,6 @@
 # <div align="center">The Monist Engine</div>
 
-_A bare-metal, GPU-accelerated logic engine utilizing `O(V+E)` topological bounds checking for lock-free interaction net reduction._
+_A Rust, WebGPU, WebAssembly, and Python logic engine for Quine's New Foundations (NF) weak stratification, certified SMT-LIB v2 witnessing, interactive theorem proving, and interaction net reduction — synchronized 1-to-1 with Lean 4 ([NF Sketches](https://github.com/ryanncode/nf-sketches))._
 
 <div align="center">
   <br>
@@ -16,108 +16,125 @@ _A bare-metal, GPU-accelerated logic engine utilizing `O(V+E)` topological bound
 
 ## Architecture & Syntactic Monism
 
-The Monist Engine is a deterministic logic evaluator and hardware compilation pipeline designed for non-well-founded set theories, specifically Quine's New Foundations (NF).
+The Monist Engine evaluates first-order set-theoretic formulas under **Quine's New Foundations (NF) weak stratification**:
 
-Mainstream type systems and formal proof assistants (ZFC, Homotopy Type Theory, Coq, Lean) enforce logical consistency through infinite hierarchical universe towers (`U0:U1:U2...`) and acyclic data dependencies. These invariants forbid self-membership, rejecting self-referential graph structures and cyclic feedback networks at the compilation boundary.
+* **Strict Conjunctive Weak Stratification**: All atomic constraints within a quantifier scope stratify together (no DNF partial-branch loophole). Constraints compile into weighted difference graphs solved via a 3-tier pipeline:
+  1. $O(V+E)$ BFS potential solver + LCA negative-cycle extraction for pure equality/membership/Quine-pair graphs,
+  2. Iterative Tarjan 0-weight SCC contraction + Kahn DAG shortest-path solver,
+  3. Checked `i64` Bellman-Ford fallback + Karp Minimum Cycle Mean (MCM) bounds.
+* **Hybrid Universal Set (`V ∈ V`) & SC Bedrock**:
+  * **Default Mode (`EvalConfig::default()`)**: Pre-registers the Universal Set constant `V` in the Strongly Cantorian (SC) bedrock strictly **outside comprehensions** (`V in V` stratifies, while undeclared `x in x` and all comprehension interiors `{x | ...}` / `{V | V in V}` remain strictly stratified and reject self-membership).
+  * **Strict Pure NF Mode (`--strict` / `EvalConfig::strict()`)**: Disables SC neutralization so all self-membership (including `V in V`) is rejected.
+* **Dual-Verification Pipeline**: `monist-core::smt` exports strict S-expression SMT-LIB v2 witnesses (`:status sat|unsat`, `:stratification-witness`, `:negative-cycle`). Lean 4 (`nf-sketches/parse-strat --ingest-smt`) parses those witnesses and independently certifies both Rust's and Lean's outputs against total kernel-verified checkers (`verifyWitness` / `verifyNegativeCycle`) backed by soundness and completeness theorems in `StratificationSoundness.lean`.
 
-Monist implements **Syntactic Monism**, shifting consistency enforcement entirely from ontological hierarchies onto graph topology:
-
-* **Topological Stratification**: The engine translates first-order propositions into difference-constraint matrices. Algorithms for shortest-path routing (Bellman-Ford) and cycle means (Karp MCM) detect logical paradoxes as negative-weight cycles in `O(V+E)` time.
-* **Native Cyclic Graphs**: Propositions containing cyclic self-reference, including the Universal Set (`V ∈ V`), evaluate without infinite recursion or stack exhaustion.
-* **GPU Interaction Combinators**: Validated logic graphs compile into variable-free 2-Symmetric Interaction Combinators (2-SIC), executing as parallel graph rewrites across lock-free GPU compute shaders.
-
-**The Dual-Verification Pipeline:** Monist pairs bare-metal execution with formal mathematical verification through a synchronized differential testing pipeline with its companion lab in Lean 4 ([NF Sketches](https://github.com/ryanncode/nf-sketches)). The Rust solver exports SMT-LIB witnesses capturing difference constraints, which the Lean 4 kernel independently ingests and checks against formal soundness proofs.
+> **Advisory Notice (P1.3):** Standalone Rust evaluation output is advisory unless independently certified via `parse-strat --ingest-smt` (automated in `scripts/run_differential_tests.sh`).
 
 ---
 
 ## Setup and Building
 
-This repository is organized as a unified Cargo workspace containing all core libraries, WebGPU shaders, Python bindings, and CLI tools.
-
 ### Quick Build & Test
 
-To build the entire workspace and run the full unit and integration test suite:
-
 ```bash
-# Build all crates, CLI binaries, and examples
-cargo build --release
+# Build all workspace crates, CLI binaries, and examples
+cargo build --workspace --exclude monist-python
 
-# Execute test suite across all crates
-cargo test --workspace
+# Execute unit and integration tests across the workspace
+cargo test --workspace --exclude monist-python
+
+# Run full cross-repo certified SMT-LIB v2 + 24-formula + 11-transcript ITP parity suite
+bash scripts/run_differential_tests.sh
 ```
 
-### The Interactive REPL
+### Hello World: CLI Evaluation & SMT Export
 
-Launch the tactical theorem-proving environment:
+```bash
+# 1. Stratified identity (exit 0)
+cargo run -p monist-cli -- eval "forall x . x = x"
+
+# 2. Universal Set V in V: succeeds under default SC-Bedrock, rejected under --strict
+cargo run -p monist-cli -- eval "V in V"
+cargo run -p monist-cli -- eval --strict "V in V"
+
+# 3. Russell's Paradox triggers an Extensionality Collision (exit 1)
+cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
+
+# 4. Export a strict SMT-LIB v2 witness
+cargo run -p monist-cli -- export-smt "x in y /\ y in z"
+```
+
+### The Interactive Theorem Prover (REPL)
 
 ```bash
 cargo run -p monist-cli -- repl
 ```
 
-Inside the REPL, you can declare axioms (`assume`), set proof goals (`theorem`), and deploy 19 interactive tactics (`intro`, `destruct`, `rw`, `simp`, `elevate`, `collapse_loop`, `sc_cut`). For full details on tactic syntax and proof management, see the [CLI User Guide](docs/02-cli-guide.qmd).
+Supports 1-to-1 operational parity with `nf-sketches/parse-strat` across all 20 tactics (`intro`, `exact`, `apply`, `split`, `left`, `right`, `destruct`, `rw`/`rewrite`, `refl`, `simp`, `have`, `cut`, `focus_hyp`, `defer`, `stratify`, `elevate`, `collapse_loop`, `sc_cut`, `schonfinkel`, `step`) plus `theorem`, `assume`, `deff`, `eval`, `eval_strict`, `check_strat`, `show_goal`, `qed`, `abort`, `save_session`, and `load_session`. See [CLI User Guide](docs/02-cli-guide.qmd).
 
-### Hello World: Your First Evaluation
-
-Evaluate foundational propositions and paradoxical self-references directly from the command line:
+### Python Bindings (`monist-python`)
 
 ```bash
-# 1. Standard tautology evaluates and stratifies
-cargo run -p monist-cli -- eval "forall x. x = x"
-
-cargo run -p monist-cli -- eval "V in V"
-
-# 3. Russell's Paradox triggers an Extensionality Collision and halts safely
-cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
+PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --manifest-path crates/monist-python/Cargo.toml
+pytest crates/monist-python/tests/test_eval.py
 ```
-
-### Python Machine Learning Bridge (`monist-python`)
-
-For **Semantic Self-Verification (SSV)**, neural networks and neuro-symbolic agent loops query the Monist Oracle via zero-cost PyO3 bindings to audit reasoning graphs and intercept cyclic hallucinations:
 
 ```python
-import monist_engine as monist
+from monist_python import Engine, evaluate_formula, evaluate_formula_strict
 
-# Initialize the topological bounds engine
-oracle = monist.Engine(enable_t_functor=True)
+# Evaluate Russell's Paradox (Extensionality Collision)
+res = evaluate_formula("{x | ~(x in x)} in {x | ~(x in x)}")
+assert not res.is_stratified
+assert res.mcm == -1.0
+assert ":status unsat" in res.smt_witness
 
-# Evaluate an Extensionality Collision (Russell's Paradox)
-res = oracle.evaluate("{x | ~(x in x)} in {x | ~(x in x)}")
-print(res.is_stratified)     # False
-print(res.collision_weight)  # -1.0
+# Configurable Strongly Cantorian Engine
+oracle = Engine(enable_sc_bedrock=True, sc_constants=["V", "Omega"])
+assert oracle.evaluate("Omega in Omega").is_stratified
+assert not evaluate_formula_strict("V in V").is_stratified
+```
+
+### Web Console (`monist-wasm` & `tools/monist-console`)
+
+```bash
+wasm-pack build crates/monist-wasm --target web --out-dir pkg
+cd tools/monist-console && npm ci && npm run build
 ```
 
 ---
 
-## Core Crates
+## Workspace Crates
 
-The workspace partitions execution across dedicated crates, separating logical syntax from CPU constraint geometry, GPU shaders, formal verification, and developer tooling.
+### Verified Core Crates
+1. **`monist-core`**: Non-panicking constraint extractor, `EvalConfig` (default SC-Bedrock + strict NF), 3-tier $O(V+E)$ / Tarjan-DAG / checked Bellman-Ford solver, Karp MCM bounds (`ExecutionLimits`), and strict S-expression SMT-LIB v2 witness exporter (`smt.rs`).
+2. **`monist-parser`**: Unified ASCII + Unicode NF formula lexer/parser (`Result<usize, ParseError>`, strict EOF/delimiter validation, De Bruijn binding + scope IDs, comprehension terms, finite set literals, Quine pairs, macro expansion) matching `parse-strat/ParseStrat/Parser.lean` 1-to-1.
+3. **`monist-seq`**: Sound 20-tactic ITP `ReplSession` engine (sound `refl`/`collapse_loop` over positive context equalities, admissibility-only `stratify`, topologically-gated `cut`, `sc_cut`, `qed` theorem registration).
+4. **`monist-comb`**: SKI/B/C/T combinator compiler (`Compiler`), CPU bounded β-reducer, 32-bit interaction net (`GNet`: 3-bit tag + 29-bit address), and WGPU compute backend (`reduce.wgsl`, portable `atomicExchange` across Metal/Vulkan/DX12, plus automatic deterministic CPU fallback when headless).
+5. **`monist-cli`**: Command-line evaluator (`eval`, `verify`, `export-smt`, `--strict`) and interactive/piped ITP REPL.
+6. **`monist-wasm` & `tools/monist-console`**: WebAssembly bridge and React + live ReactFlow topology visualizer / ITP Infoview console.
+7. **`monist-python`**: PyO3 bindings exposing `Engine`, `evaluate_formula`, `evaluate_formula_strict`, and `PyEvaluationResult`.
 
-### 1. `monist-core`: The Oracle Layer
-The CPU-bound geometry solver. It translates formulas into algebraic constraint matrices, executes Kosaraju and Tarjan SCC algorithms to single-pass flatten 0-weight semantic equality rings, and deploys Bellman-Ford traversal with Karp's Minimum Cycle Mean (MCM) integration to detect negative-weight paradox loops.
-
-### 2. `monist-comb`: The Interaction Net Backend
-An untyped combinator execution environment (`S, K, I`). It compiles validated logic graphs into nameless de Bruijn combinators bounded by Okasaki `Susp` structures, evaluating 2-Symmetric Interaction Combinators (2-SIC) natively through lock-free WebGPU WGSL compute shaders.
-
-### 3. `monist-seq`: Sequent Calculus & ITP Engine
-Implements an interactive natural deduction engine and sequent calculus evaluator. It features a complete 19-tactic ecosystem (including `intro`, `destruct`, `rw`, `simp`, `elevate`, `collapse_loop`, `sc_cut`) driving automated goal management and proof session serialization.
-
-### 4. `monist-verify`: The Verification Gateway
-Manages cross-language differential equivalence testing against the Lean 4 formal lab. It automatically extracts SMT-LIB stratification witnesses for exported graph topologies, enabling independent mathematical audit of runtime execution.
-
-### 5. `monist-wasm` & `monist-console`: WebAssembly & Interactive Infoview
-Compiles the topological solver and proof session to WebAssembly, powering the in-browser interactive Infoview console with real-time syntax tokenization, interactive hypothesis chips, and multi-goal proof tabs.
-
-### 6. `monist-python`: Neuro-Symbolic ML Bridge
-Provides zero-cost PyO3 bindings for Python pipelines (PyTorch, JAX, LLMs). This enables Semantic Self-Verification (SSV), allowing neural network inference loops to query the Monist Oracle in `O(1)` time to intercept hallucinations and cyclic reasoning loops.
-
-### 7. `monist-examples` & `monist-cli`: Tooling & Mathematical Diagnostics
-Hosts the interactive command-line interface alongside automated diagnostic suites executing canonical set-theoretic paradoxes (Specker's Refutation of Global Choice, Extensionality Collisions, and Choice-Free Transfinite Arithmetic).
+### Experimental / Quarantined Prototype Crates
+The following crates and modules are exploratory prototypes clearly separated from the verified core (see `prd-monist.md` §1.4 for roadmap):
+- **`monist-verify`**: Safe `StabilizedArena<T: Zeroable + Copy>` and `IntrinsicTracker` memory-model logging prototypes.
+- **`monist-psg`**, **`monist-macros`**, **`monist-category`**: Early interface sketches for Program Hypergraphs, proc-macro staging, and Stratified Pseudo Elephant category encodings.
+- **`benches/monist-bench-gpu`**: Default target benchmarks `WgpuExecutor`; legacy OpenCL benchmarks are quarantined behind `--features experimental-ocl`.
+- **`tools/monist-cli/src/demos.rs`** & prototype examples (`experimental_database_playbook`, `holographic_burali_forti_repl`, `collider_simulation`): Illustrative terminal simulations.
 
 ---
 
-## Documentation & Formal Theory
+## Supply-Chain & Artifact Integrity (P2)
 
-Detailed technical guides, benchmarks, and mathematical foundations are available in [`docs/`](docs/):
+Generate a SHA-256 integrity manifest and lockfile inventory:
+
+```bash
+bash scripts/generate_integrity_manifest.sh
+```
+
+---
+
+## Documentation
+
+Detailed guides and mathematical notes are available in [`docs/`](docs/):
 
 * [System Architecture & Compilation Pipeline](docs/01-architecture.qmd)
 * [CLI User Guide & Tactic Cheatsheet](docs/02-cli-guide.qmd)

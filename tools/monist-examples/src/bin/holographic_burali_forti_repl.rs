@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / PROTOTYPE SIMULATION:
+//! Exploratory holographic VSA + Burali-Forti interactive prototype.
+//! For the verified production ITP REPL, use `monist-cli repl` or `nf-sketches/parse-strat`.
+
 use monist_comb::comblib::vsa_embed::{Codebook, HDCVector};
 use monist_core::ast::FormulaArena;
 use monist_core::eval::ExecutionLimits;

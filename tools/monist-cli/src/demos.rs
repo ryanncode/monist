@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / VISUAL DEMO:
+//! Terminal progress-bar animations illustrating Monist concepts.
+//! These demos are visual walkthroughs, not live GPU/SMT verification runs.
+
 use colored::*;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use std::thread;

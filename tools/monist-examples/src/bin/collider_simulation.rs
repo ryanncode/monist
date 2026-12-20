@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / PROTOTYPE SIMULATION:
+//! Exploratory SPE / collider sketch using `monist-category` prototypes.
+//! Quarantined from the verified stratification & SMT-LIB v2 pipeline.
+
 use monist_category::spe::SpeArchitecture;
 use monist_comb::ir::Comb;
 

@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / PROTOTYPE SIMULATION:
+//! Stylized CLI walkthrough demonstrating database playbook scenarios.
+//! For verified solver and SMT-LIB v2 differential checks, run `scripts/run_differential_tests.sh`.
+
 use indicatif::{ProgressBar, ProgressStyle};
 use std::thread;
 use std::time::Duration;

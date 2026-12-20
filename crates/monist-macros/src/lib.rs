@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / PROTOTYPE CRATE:
+//! `monist-macros` currently provides attribute scaffolding (`#[source]`, `#[stage]`, `#[sink]`)
+//! without WGSL kernel code generation. Quarantined from the verified core pipeline; see `prd-monist.md` §1.4.
+
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, ItemFn};

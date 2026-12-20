@@ -1,3 +1,7 @@
+//! EXPERIMENTAL / ILLUSTRATIVE DIAGNOSTIC:
+//! Builds a synthetic Burali-Forti constraint graph with terminal animation and exports
+//! a real SMT-LIB v2 witness verified by `scripts/run_differential_tests.sh`.
+
 use indicatif::{ProgressBar, ProgressStyle};
 use monist_core::ast::Var;
 use monist_core::graph::{GraphArena, ScopedVar};
