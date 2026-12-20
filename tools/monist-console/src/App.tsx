@@ -84,21 +84,21 @@ const QuartoNavbar = () => {
             <span className="navbar-toggler-icon"></span>
           </button>
           <div className="navbar-brand-container mx-auto">
-            <a className="navbar-brand" href="../index.html">
+            <a className="navbar-brand" href="/index.html">
               <span className="navbar-title" style={{ fontWeight: 700 }}>First Synthesis</span>
             </a>
           </div>
           <div className={`navbar-collapse collapse ${isOpen ? 'show' : ''}`} id="navbarCollapse">
             <ul className="navbar-nav navbar-nav-scroll me-auto">
-              <li className="nav-item"><a className="nav-link" href="../monist.html">Monist</a></li>
-              <li className="nav-item"><a className="nav-link active" href="./index.html">Console</a></li>
-              <li className="nav-item"><a className="nav-link" href="../nf-sketches.html">NF-Sketches</a></li>
-              <li className="nav-item"><a className="nav-link" href="../docs.html">Docs</a></li>
+              <li className="nav-item"><a className="nav-link" href="/monist.html">Monist</a></li>
+              <li className="nav-item"><a className="nav-link active" href="/console/">Console</a></li>
+              <li className="nav-item"><a className="nav-link" href="/nf-sketches.html">NF-Sketches</a></li>
+              <li className="nav-item"><a className="nav-link" href="/docs.html">Docs</a></li>
             </ul>
             <ul className="navbar-nav navbar-nav-scroll ms-auto">
-              <li className="nav-item"><a className="nav-link" href="../whitepaper.html">Whitepaper</a></li>
-              <li className="nav-item"><a className="nav-link" href="../usage.html">Licensing</a></li>
-              <li className="nav-item"><a className="nav-link" href="../about.html">About</a></li>
+              <li className="nav-item"><a className="nav-link" href="/whitepaper.html">Whitepaper</a></li>
+              <li className="nav-item"><a className="nav-link" href="/usage.html">Licensing</a></li>
+              <li className="nav-item"><a className="nav-link" href="/about.html">About</a></li>
               <li className="nav-item compact"><a className="nav-link" href="https://github.com/ryanncode/first-synth"><i className="bi bi-github"></i></a></li>
             </ul>
           </div>
