@@ -193,7 +193,11 @@ impl<'a> Parser<'a> {
     }
 
     fn is_relation_token(tok: &Token) -> bool {
-        matches!(tok, Token::Eq | Token::In | Token::LessThan | Token::Subset)
+        match tok {
+            Token::Eq | Token::In | Token::LessThan | Token::Subset => true,
+            Token::Ident(s) if s == "subset" => true,
+            _ => false,
+        }
     }
 
     pub fn parse_formula(&mut self) -> Result<usize, ParseError> {
@@ -387,6 +391,15 @@ impl<'a> Parser<'a> {
             Token::LessThan => self.alloc(Formula::Atom(Atomic::Lt(lhs.var, rhs.var)))?,
             Token::Subset => {
                 // A subset B  =>  forall __sub. (__sub in A -> __sub in B)
+                let scope_id = self.fresh_scope();
+                let v1 = Self::shift_bound_var(&lhs.var, 1);
+                let v2 = Self::shift_bound_var(&rhs.var, 1);
+                let m1 = self.alloc(Formula::Atom(Atomic::Mem(Var::Bound(0), v1)))?;
+                let m2 = self.alloc(Formula::Atom(Atomic::Mem(Var::Bound(0), v2)))?;
+                let imp = self.alloc(Formula::Impl(m1, m2))?;
+                self.alloc(Formula::Univ(scope_id, "__sub".to_string(), imp))?
+            }
+            Token::Ident(ref s) if s == "subset" => {
                 let scope_id = self.fresh_scope();
                 let v1 = Self::shift_bound_var(&lhs.var, 1);
                 let v2 = Self::shift_bound_var(&rhs.var, 1);

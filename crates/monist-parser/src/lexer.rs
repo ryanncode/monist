@@ -134,7 +134,6 @@ impl<'a> Lexer<'a> {
                     "forall" => Ok(Token::Forall),
                     "exists" => Ok(Token::Exists),
                     "in" | "e" => Ok(Token::In),
-                    "subset" => Ok(Token::Subset),
                     _ => Ok(Token::Ident(ident)),
                 }
             }

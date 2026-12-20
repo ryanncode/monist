@@ -29,11 +29,24 @@ enum Commands {
         /// Export to SMT-LIB format
         #[arg(long)]
         export_smt: bool,
+        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        #[arg(long)]
+        strict: bool,
     },
     /// Verify a single formula without entering REPL
-    Verify { formula: String },
+    Verify {
+        formula: String,
+        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        #[arg(long)]
+        strict: bool,
+    },
     /// Export a StratificationWitness in SMT-LIB format
-    ExportSmt { formula: String },
+    ExportSmt {
+        formula: String,
+        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        #[arg(long)]
+        strict: bool,
+    },
     /// Run visual demonstrations
     Demo {
         #[command(subcommand)]
@@ -55,27 +68,32 @@ fn main() -> RlResult<()> {
 
     match &cli.command {
         Some(Commands::Repl) | None => run_repl(),
-        Some(Commands::Verify { formula }) => {
+        Some(Commands::Verify { formula, strict }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
 
+            let cfg = if *strict {
+                monist_core::graph::EvalConfig::strict()
+            } else {
+                monist_core::graph::EvalConfig::default()
+            };
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
-                &monist_core::graph::EvalConfig::default(),
+                &cfg,
                 &monist_core::budget::ResourceBudget::default(),
             ) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
             graph.collapse_scc_0_weight();
@@ -87,31 +105,39 @@ fn main() -> RlResult<()> {
                         eprintln!("{}", action.cyan());
                     }
                 }
-                Err(e) => eprintln!("{}: {}", "Error".red(), e),
+                Err(e) => {
+                    eprintln!("{}: {}", "Error".red(), e);
+                    std::process::exit(1);
+                }
             }
             Ok(())
         }
-        Some(Commands::ExportSmt { formula }) => {
+        Some(Commands::ExportSmt { formula, strict }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
             let root_idx = match parser.parse_formula() {
                 Ok(idx) => idx,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
 
+            let cfg = if *strict {
+                monist_core::graph::EvalConfig::strict()
+            } else {
+                monist_core::graph::EvalConfig::default()
+            };
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
-                &monist_core::graph::EvalConfig::default(),
+                &cfg,
                 &monist_core::budget::ResourceBudget::default(),
             ) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
             graph.collapse_scc_0_weight();
@@ -134,6 +160,7 @@ fn main() -> RlResult<()> {
         Some(Commands::Eval {
             formula,
             export_smt,
+            strict,
         }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
@@ -141,20 +168,25 @@ fn main() -> RlResult<()> {
                 Ok(idx) => idx,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
 
+            let cfg = if *strict {
+                monist_core::graph::EvalConfig::strict()
+            } else {
+                monist_core::graph::EvalConfig::default()
+            };
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
-                &monist_core::graph::EvalConfig::default(),
+                &cfg,
                 &monist_core::budget::ResourceBudget::default(),
             ) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("{}: {}", "Error".red(), e);
-                    return Ok(());
+                    std::process::exit(2);
                 }
             };
             graph.collapse_scc_0_weight();
@@ -181,7 +213,10 @@ fn main() -> RlResult<()> {
                             eprintln!("{}", action.cyan());
                         }
                     }
-                    Err(e) => eprintln!("{}: {}", "Error".red(), e),
+                    Err(e) => {
+                        eprintln!("{}: {}", "Error".red(), e);
+                        std::process::exit(1);
+                    }
                 }
             }
             Ok(())

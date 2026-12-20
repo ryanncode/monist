@@ -1,24 +1,34 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 MONIST_ROOT="$DIR/.."
 
 # Locate nf-sketches/parse-strat
-LEAN_DIR=""
-if [ -d "$MONIST_ROOT/../nf-sketches/parse-strat" ]; then
+LEAN_DIR="${NF_SKETCHES_DIR:-}"
+if [ -n "$LEAN_DIR" ] && [ -d "$LEAN_DIR/parse-strat" ]; then
+    LEAN_DIR="$LEAN_DIR/parse-strat"
+elif [ -d "$MONIST_ROOT/../nf-sketches/parse-strat" ]; then
     LEAN_DIR="$MONIST_ROOT/../nf-sketches/parse-strat"
 elif [ -d "$MONIST_ROOT/../../nf-sketches/parse-strat" ]; then
     LEAN_DIR="$MONIST_ROOT/../../nf-sketches/parse-strat"
-elif [ -d "/home/gemini/Data/Code/nf-sketches/parse-strat" ]; then
-    LEAN_DIR="/home/gemini/Data/Code/nf-sketches/parse-strat"
 fi
 
-if [ -z "$LEAN_DIR" ]; then
+if [ -z "$LEAN_DIR" ] || [ ! -d "$LEAN_DIR" ]; then
     echo "Error: nf-sketches/parse-strat repository not found."
     echo "Please set NF_SKETCHES_DIR or clone nf-sketches as a sibling directory."
     exit 1
 fi
+
+LEAN_BIN="$LEAN_DIR/.lake/build/bin/parse-strat"
+if [ ! -x "$LEAN_BIN" ]; then
+    echo "Building Lean parse-strat binary..."
+    (cd "$LEAN_DIR" && lake build)
+fi
+
+echo "Building monist-cli and monist-examples..."
+cargo build --offline --manifest-path "$MONIST_ROOT/Cargo.toml" -p monist-cli -p monist-examples >/dev/null
+CLI_BIN="$MONIST_ROOT/target/debug/monist-cli"
 
 tests=(
     "strongly_cantorian"
@@ -39,40 +49,194 @@ tests=(
 )
 
 echo "================================================================================"
-echo "    Running Monist -> Lean 4 SMT Differential Equivalence Verification Suite    "
+echo "  1. Monist -> Lean 4 Multi-Block Certified SMT-LIB Differential Suite"
 echo "================================================================================"
 
-pass_count=0
-total_count=${#tests[@]}
+block_pass=0
+block_total=0
+failures=0
 
 for test_name in "${tests[@]}"; do
-    printf "[RUN ] %-30s ... " "$test_name"
-    
-    # Run binary and extract all SMT blocks
-    output=$(cargo run --manifest-path "$MONIST_ROOT/Cargo.toml" -p monist-examples --bin "$test_name" 2>/dev/null || true)
-    
-    # Check if SMT block exists
-    if ! echo "$output" | grep -q "; === BEGIN STRATIFICATION WITNESS ==="; then
-        printf "\033[33mNO SMT WITNESS\033[0m\n"
+    bin_path="$MONIST_ROOT/target/debug/$test_name"
+    err_file=$(mktemp)
+    output=$("$bin_path" 2>"$err_file" || true)
+
+    # Extract EVERY SMT witness block emitted by this binary into separate temp files
+    tmp_dir=$(mktemp -d)
+    echo "$output" | awk -v dir="$tmp_dir" '
+        /; === BEGIN STRATIFICATION WITNESS ===/ { count++; file = sprintf("%s/block_%03d.smt2", dir, count); flag=1 }
+        flag { print > file }
+        /; === END STRATIFICATION WITNESS ===/ { close(file); flag=0 }
+    '
+
+    shopt -s nullglob
+    blocks=("$tmp_dir"/block_*.smt2)
+    shopt -u nullglob
+
+    if [ ${#blocks[@]} -eq 0 ]; then
+        if grep -q "Failed to find WGPU adapter" "$err_file"; then
+            printf "[SKIP] %-30s ... \033[33mNO GPU ADAPTER IN ENVIRONMENT\033[0m\n" "$test_name"
+        else
+            printf "[FAIL] %-30s ... \033[31mNO SMT WITNESS BLOCKS FOUND\033[0m\n" "$test_name"
+            failures=$((failures + 1))
+        fi
+        rm -rf "$tmp_dir" "$err_file"
         continue
     fi
-    
-    # Stream SMT block directly to Lean 4 SMT ingest
-    lean_result=$(echo "$output" | awk '/; === BEGIN STRATIFICATION WITNESS ===/{flag=1} flag{print} /; === END STRATIFICATION WITNESS ===/{flag=0; exit}' | lake exe --dir "$LEAN_DIR" parse-strat --ingest-smt 2>/dev/null || true)
-    
-    if echo "$lean_result" | grep -q "Equivalence Check: Both Lean and Rust agree on"; then
-        if echo "$lean_result" | grep -q "agree on SUCCESS"; then
-            printf "\033[32mPASS (Agreed on SUCCESS)\033[0m\n"
+    rm -f "$err_file"
+
+    for blk in "${blocks[@]}"; do
+        block_total=$((block_total + 1))
+        blk_name=$(basename "$blk" .smt2)
+        printf "[RUN ] %-30s (%s) ... " "$test_name" "$blk_name"
+        if lean_result=$("$LEAN_BIN" --ingest-smt < "$blk" 2>&1); then
+            if echo "$lean_result" | grep -q "agree on SUCCESS"; then
+                printf "\033[32mPASS (Certified SUCCESS)\033[0m\n"
+            else
+                printf "\033[32mPASS (Certified FAILURE)\033[0m\n"
+            fi
+            block_pass=$((block_pass + 1))
         else
-            printf "\033[32mPASS (Agreed on FAILURE)\033[0m\n"
+            printf "\033[31mFAIL\033[0m\n"
+            echo "  Lean output: $lean_result"
+            failures=$((failures + 1))
         fi
-        pass_count=$((pass_count + 1))
+    done
+    rm -rf "$tmp_dir"
+done
+
+echo ""
+echo "================================================================================"
+echo "  2. Negative Tamper Tests (Corrupted Witnesses MUST Be Rejected)"
+echo "================================================================================"
+
+tamper_sat='
+; === BEGIN STRATIFICATION WITNESS ===
+(set-info :formula-name "tampered_witness")
+(set-info :status sat)
+(set-info :stratification-witness ((v0 0) (v1 0)))
+(set-logic QF_LIA)
+(declare-fun v0 () Int)
+(declare-fun v1 () Int)
+(assert (<= (- v1 v0) 1))
+(assert (<= (- v0 v1) (- 1)))
+(check-sat)
+; === END STRATIFICATION WITNESS ===
+'
+
+printf "[RUN ] %-38s ... " "Tampered SAT witness rejected"
+if echo "$tamper_sat" | "$LEAN_BIN" --ingest-smt >/dev/null 2>&1; then
+    printf "\033[31mFAIL (Tampered witness accepted!)\033[0m\n"
+    failures=$((failures + 1))
+else
+    printf "\033[32mPASS (Rejected with non-zero exit)\033[0m\n"
+fi
+
+tamper_cycle='
+; === BEGIN STRATIFICATION WITNESS ===
+(set-info :formula-name "tampered_cycle")
+(set-info :status unsat)
+(set-info :negative-cycle ((v0 v0 1)))
+(set-logic QF_LIA)
+(declare-fun v0 () Int)
+(assert (<= (- v0 v0) (- 1)))
+(check-sat)
+; === END STRATIFICATION WITNESS ===
+'
+
+printf "[RUN ] %-38s ... " "Tampered UNSAT cycle rejected"
+if echo "$tamper_cycle" | "$LEAN_BIN" --ingest-smt >/dev/null 2>&1; then
+    printf "\033[31mFAIL (Tampered cycle accepted!)\033[0m\n"
+    failures=$((failures + 1))
+else
+    printf "\033[32mPASS (Rejected with non-zero exit)\033[0m\n"
+fi
+
+echo ""
+echo "================================================================================"
+echo "  3. Cross-Repo Formula Parity Corpus (Rust monist-cli vs Lean parse-strat)"
+echo "================================================================================"
+
+# Format: "mode|expected_exit|formula"  (exit 0=SAT, 1=UNSAT, 2=PARSE_ERR)
+corpus=(
+    "default|0|forall x . x = x"
+    "default|0|forall x , x = x"
+    "default|0|x in y /\\ y in z"
+    "default|0|V in V"
+    "strict|1|V in V"
+    "default|1|x in x"
+    "strict|1|x in x"
+    "default|1|{x | ~(x in x)} in {x | ~(x in x)}"
+    "default|1|{V | V in V}"
+    "default|1|(x in y /\\ y in z) \\/ (x in x)"
+    "default|1|(a = a) -> (x in x)"
+    "default|0|{{x}, {x, y}} = {{a}, {a, b}}"
+    "default|1|Omega = {Omega}"
+    "default|0|x < y"
+    "default|1|x < y /\\ y < x"
+    "default|0|((A subset B) /\\ (B subset C)) -> (A subset C)"
+    "default|0|(A ⊆ B ∧ B ⊆ C) ↔ (A ⊆ C)"
+    "default|0|QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)"
+    "default|1|QPair(p, x, y) /\\ x in y"
+    "default|0|exists x . forall y . x in y"
+    "default|2|x = y trailing_garbage"
+    "default|2|(x = y"
+    "default|2|x <- y"
+    "default|2|x = y [z]"
+)
+
+corpus_pass=0
+corpus_total=${#corpus[@]}
+
+for entry in "${corpus[@]}"; do
+    IFS='|' read -r mode expected formula <<< "$entry"
+
+    set +e
+    if [ "$mode" = "strict" ]; then
+        "$CLI_BIN" eval --strict "$formula" >/dev/null 2>&1
+        rc_rust=$?
+        "$LEAN_BIN" --eval-strict "$formula" >/dev/null 2>&1
+        rc_lean=$?
     else
-        printf "\033[31mFAIL (Mismatch or Ingest Error)\033[0m\n"
+        "$CLI_BIN" eval "$formula" >/dev/null 2>&1
+        rc_rust=$?
+        "$LEAN_BIN" --eval "$formula" >/dev/null 2>&1
+        rc_lean=$?
+    fi
+    set -e
+
+    if [ "$rc_rust" -eq "$expected" ] && [ "$rc_lean" -eq "$expected" ]; then
+        # Also verify SMT-LIB round-trip for parseable formulas
+        if [ "$expected" -ne 2 ]; then
+            if [ "$mode" = "strict" ]; then
+                smt_out=$("$CLI_BIN" export-smt --strict "$formula" 2>/dev/null)
+            else
+                smt_out=$("$CLI_BIN" export-smt "$formula" 2>/dev/null)
+            fi
+            if echo "$smt_out" | "$LEAN_BIN" --ingest-smt >/dev/null 2>&1; then
+                printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
+                corpus_pass=$((corpus_pass + 1))
+            else
+                printf "[FAIL] [%-7s] SMT round-trip failed for: %s\n" "$mode" "$formula"
+                failures=$((failures + 1))
+            fi
+        else
+            printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
+            corpus_pass=$((corpus_pass + 1))
+        fi
+    else
+        printf "[FAIL] [%-7s] expected=%d rust=%d lean=%d  %s\n" "$mode" "$expected" "$rc_rust" "$rc_lean" "$formula"
+        failures=$((failures + 1))
     fi
 done
 
 echo "================================================================================"
-printf "Differential Verification Result: %d/%d test suites mutually verified.\n" "$pass_count" "$total_count"
+printf "SMT Blocks Certified:   %d/%d\n" "$block_pass" "$block_total"
+printf "Parity Corpus Verified: %d/%d\n" "$corpus_pass" "$corpus_total"
 echo "================================================================================"
 
+if [ "$failures" -ne 0 ]; then
+    echo "Differential verification FAILED with $failures error(s)."
+    exit 1
+fi
+echo "All differential equivalence and tamper checks PASSED."
