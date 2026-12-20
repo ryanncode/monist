@@ -5,7 +5,7 @@ Python (PyO3) bindings for the Monist stratification, bounded execution (Karp MC
 ## Quick Start
 
 ```bash
-PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --manifest-path crates/monist-python/Cargo.toml
+maturin develop --manifest-path crates/monist-python/Cargo.toml
 pytest crates/monist-python/tests/test_eval.py
 ```
 

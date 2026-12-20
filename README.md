@@ -91,7 +91,7 @@ print(oracle.evaluate("Omega in Omega").is_stratified)  # True
 print(evaluate_formula_strict("V in V").is_stratified)  # False
 ```
 
-Build the Python extension locally with `maturin develop --manifest-path crates/monist-python/Cargo.toml` (set `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` on Python 3.13+).
+Build the Python extension locally with `maturin develop --manifest-path crates/monist-python/Cargo.toml`.
 
 ---
 

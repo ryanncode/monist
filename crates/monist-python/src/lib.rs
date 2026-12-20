@@ -1,5 +1,3 @@
-#![allow(unsafe_op_in_unsafe_fn)]
-
 use monist_core::ast::FormulaArena;
 use monist_core::budget::ResourceBudget;
 use monist_core::eval::ExecutionLimits;
@@ -113,7 +111,7 @@ fn evaluate_formula_strict(input: &str) -> PyResult<PyEvaluationResult> {
 }
 
 #[pymodule]
-fn monist_python(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn monist_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(evaluate_formula, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_formula_strict, m)?)?;
     m.add_class::<PyEvaluationResult>()?;
