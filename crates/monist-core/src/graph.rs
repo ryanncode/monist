@@ -1222,4 +1222,136 @@ mod negative_control_tests {
         assert!(err.contains("Extensionality Collision"));
         assert!(g.verify_negative_cycle(&g.last_cycle_edges));
     }
+
+    #[test]
+    fn test_invariance_under_bijective_alpha_renaming() {
+        use crate::ast::{Atomic, Formula, FormulaArena};
+
+        let eval_chain = |a: &str, b: &str, c: &str, bound_name: &str| {
+            let mut arena = FormulaArena::new();
+            let ab = arena.add(Formula::Atom(Atomic::Mem(
+                Var::Free(a.into()),
+                Var::Free(b.into()),
+            )));
+            let bc = arena.add(Formula::Atom(Atomic::Mem(
+                Var::Free(b.into()),
+                Var::Free(c.into()),
+            )));
+            let b_eq = arena.add(Formula::Atom(Atomic::Eq(Var::Bound(0), Var::Bound(0))));
+            let q = arena.add(Formula::Univ(1, bound_name.into(), b_eq));
+            let c1 = arena.add(Formula::Conj(ab, bc));
+            let root = arena.add(Formula::Conj(c1, q));
+            let mut g = GraphArena::from_formula(
+                &arena,
+                root,
+                &EvalConfig::strict(),
+                &ResourceBudget::default(),
+            )
+            .unwrap();
+            let (depths, _, _, _) = g.evaluate_topology().expect("chain must stratify");
+            assert!(g.verify_witness(&depths));
+            let idx_a = g.var_to_idx[&ScopedVar(Var::Free(a.into()), 0)];
+            let idx_c = g.var_to_idx[&ScopedVar(Var::Free(c.into()), 0)];
+            depths[idx_c] - depths[idx_a]
+        };
+
+        assert_eq!(
+            eval_chain("x", "y", "z", "u"),
+            eval_chain("alpha", "beta", "gamma", "theta")
+        );
+        assert_eq!(eval_chain("x", "y", "z", "u"), 2);
+    }
+
+    #[test]
+    fn test_invariance_under_connective_operand_permutation() {
+        use crate::ast::{Atomic, Formula, FormulaArena};
+
+        let build_and_eval = |swap: bool, paradox: bool| -> bool {
+            let mut arena = FormulaArena::new();
+            let f1 = arena.add(Formula::Atom(Atomic::Mem(
+                Var::Free("x".into()),
+                Var::Free("y".into()),
+            )));
+            let f2 = if paradox {
+                arena.add(Formula::Atom(Atomic::Mem(
+                    Var::Free("y".into()),
+                    Var::Free("x".into()),
+                )))
+            } else {
+                arena.add(Formula::Atom(Atomic::Mem(
+                    Var::Free("y".into()),
+                    Var::Free("z".into()),
+                )))
+            };
+            let root = if swap {
+                arena.add(Formula::Conj(f2, f1))
+            } else {
+                arena.add(Formula::Conj(f1, f2))
+            };
+            let mut g = GraphArena::from_formula(
+                &arena,
+                root,
+                &EvalConfig::strict(),
+                &ResourceBudget::default(),
+            )
+            .unwrap();
+            match g.evaluate_topology() {
+                Ok((depths, _, _, _)) => {
+                    assert!(g.verify_witness(&depths));
+                    true
+                }
+                Err(_) => {
+                    assert!(g.verify_negative_cycle(&g.last_cycle_edges));
+                    false
+                }
+            }
+        };
+
+        assert_eq!(build_and_eval(false, false), build_and_eval(true, false));
+        assert!(build_and_eval(false, false));
+        assert_eq!(build_and_eval(false, true), build_and_eval(true, true));
+        assert!(!build_and_eval(false, true));
+    }
+
+    #[test]
+    fn test_strict_implies_sc_bedrock_monotonicity() {
+        use crate::ast::{Atomic, Formula, FormulaArena};
+
+        let cases: Vec<(Var, Var, bool)> = vec![
+            (Var::Free("x".into()), Var::Free("y".into()), true),
+            (Var::Free("V".into()), Var::Free("V".into()), false),
+            (Var::Free("x".into()), Var::Free("x".into()), false),
+        ];
+
+        for (lhs, rhs, expected_strict_sat) in cases {
+            let mut arena = FormulaArena::new();
+            let root = arena.add(Formula::Atom(Atomic::Mem(lhs, rhs)));
+
+            let mut g_strict = GraphArena::from_formula(
+                &arena,
+                root,
+                &EvalConfig::strict(),
+                &ResourceBudget::default(),
+            )
+            .unwrap();
+            let strict_ok = g_strict.evaluate_topology().is_ok();
+            assert_eq!(strict_ok, expected_strict_sat);
+
+            let mut g_default = GraphArena::from_formula(
+                &arena,
+                root,
+                &EvalConfig::default(),
+                &ResourceBudget::default(),
+            )
+            .unwrap();
+            let default_ok = g_default.evaluate_topology().is_ok();
+
+            if strict_ok {
+                assert!(
+                    default_ok,
+                    "Every strictly stratifiable formula must also stratify under SC bedrock"
+                );
+            }
+        }
+    }
 }

@@ -167,6 +167,31 @@ else
     printf "\033[32mPASS (Rejected with non-zero exit)\033[0m\n"
 fi
 
+tamper_spec='
+; === BEGIN STRATIFICATION WITNESS ===
+(set-info :formula-name "tampered_spec_mismatch")
+(set-info :formula-source "x in x")
+(set-info :eval-mode "strict")
+(set-info :var-map ((v0 free "x" 0) (v1 free "y" 0)))
+(set-info :status sat)
+(set-info :stratification-witness ((v0 0) (v1 1)))
+(set-logic QF_LIA)
+(declare-fun v0 () Int)
+(declare-fun v1 () Int)
+(assert (<= (- v1 v0) 1))
+(assert (<= (- v0 v1) (- 1)))
+(check-sat)
+; === END STRATIFICATION WITNESS ===
+'
+
+printf "[RUN ] %-38s ... " "Tampered formula-source rejected"
+if echo "$tamper_spec" | "$LEAN_BIN" --ingest-smt >/dev/null 2>&1; then
+    printf "\033[31mFAIL (Formula/edge mismatch accepted!)\033[0m\n"
+    failures=$((failures + 1))
+else
+    printf "\033[32mPASS (Rejected with non-zero exit)\033[0m\n"
+fi
+
 echo ""
 echo "================================================================================"
 echo "  3. Cross-Repo Formula Parity Corpus (Rust monist-cli vs Lean parse-strat)"
@@ -224,7 +249,7 @@ for entry in "${corpus[@]}"; do
     set -e
 
     if [ "$rc_rust" -eq "$expected" ] && [ "$rc_lean" -eq "$expected" ]; then
-        # Also verify SMT-LIB round-trip for parseable formulas
+        # Also verify SMT-LIB round-trip + spec-parity (+ optional external QF_LIA cross-check)
         if [ "$expected" -ne 2 ]; then
             if [ "$mode" = "strict" ]; then
                 smt_out=$("$CLI_BIN" export-smt --strict "$formula" 2>/dev/null)
@@ -232,10 +257,31 @@ for entry in "${corpus[@]}"; do
                 smt_out=$("$CLI_BIN" export-smt "$formula" 2>/dev/null)
             fi
             if echo "$smt_out" | "$LEAN_BIN" --ingest-smt >/dev/null 2>&1; then
-                printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
-                corpus_pass=$((corpus_pass + 1))
+                ext_ok=1
+                if command -v z3 >/dev/null 2>&1; then
+                    z3_verdict=$(echo "$smt_out" | z3 -in 2>/dev/null | head -n 1 || true)
+                    if [ "$expected" -eq 0 ] && [ "$z3_verdict" != "sat" ]; then
+                        ext_ok=0
+                    elif [ "$expected" -eq 1 ] && [ "$z3_verdict" != "unsat" ]; then
+                        ext_ok=0
+                    fi
+                elif command -v cvc5 >/dev/null 2>&1; then
+                    cvc5_verdict=$(echo "$smt_out" | cvc5 --lang smt2 2>/dev/null | head -n 1 || true)
+                    if [ "$expected" -eq 0 ] && [ "$cvc5_verdict" != "sat" ]; then
+                        ext_ok=0
+                    elif [ "$expected" -eq 1 ] && [ "$cvc5_verdict" != "unsat" ]; then
+                        ext_ok=0
+                    fi
+                fi
+                if [ "$ext_ok" -eq 1 ]; then
+                    printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
+                    corpus_pass=$((corpus_pass + 1))
+                else
+                    printf "[FAIL] [%-7s] External QF_LIA solver disagreed for: %s\n" "$mode" "$formula"
+                    failures=$((failures + 1))
+                fi
             else
-                printf "[FAIL] [%-7s] SMT round-trip failed for: %s\n" "$mode" "$formula"
+                printf "[FAIL] [%-7s] SMT spec-parity round-trip failed for: %s\n" "$mode" "$formula"
                 failures=$((failures + 1))
             fi
         else

@@ -46,6 +46,42 @@ fn classify_slots(net: &GNet) -> Vec<u32> {
     kinds
 }
 
+/// Counts remaining active wire pairs in a `GNet` arena using the exact slot
+/// classification and redex criteria mirrored between `reduce.wgsl` and CPU fallback.
+pub fn count_active_wire_pairs(net: &GNet) -> usize {
+    let slot_kinds = classify_slots(net);
+    let arena_len = net.nodes.len();
+    let mut active = 0usize;
+    for (idx, &kind) in slot_kinds.iter().enumerate() {
+        if kind != KIND_WIRE {
+            continue;
+        }
+        let p1 = net.nodes[idx].port1();
+        let p2 = net.nodes[idx].port2();
+        if p1.0 == EMPTY_PORT || p2.0 == EMPTY_PORT {
+            continue;
+        }
+        let t1 = p1.tag();
+        let t2 = p2.tag();
+        let is_active = (t1 >= TAG_CON && t2 >= TAG_CON)
+            || (t1 == TAG_OPR && t2 == TAG_NUM)
+            || (t2 == TAG_OPR && t1 == TAG_NUM)
+            || (t1 == TAG_SWI && t2 == TAG_NUM)
+            || (t2 == TAG_SWI && t1 == TAG_NUM)
+            || (t1 >= TAG_CON && t2 == TAG_ERA)
+            || (t2 >= TAG_CON && t1 == TAG_ERA);
+        if is_active {
+            // Verify node indices are in bounds before counting as reducible
+            let valid_1 = t1 < TAG_CON || (p1.val() as usize) < arena_len;
+            let valid_2 = t2 < TAG_CON || (p2.val() as usize) < arena_len;
+            if valid_1 && valid_2 {
+                active += 1;
+            }
+        }
+    }
+    active
+}
+
 /// Tracks the execution state of the WGPU compute pipeline.
 /// Aligned to 16 bytes for WebGPU `struct` compatibility.
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]

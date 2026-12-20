@@ -3,7 +3,7 @@ use colored::*;
 use monist_core::ast::FormulaArena;
 use monist_core::budget::ResourceBudget;
 use monist_core::graph::{EvalConfig, GraphArena};
-use monist_core::smt::export_smt_lib;
+use monist_core::smt::{export_smt_lib_with_spec, SmtSpecMetadata};
 use monist_parser::parser::Parser;
 use monist_seq::itp::ReplSession;
 use rustyline::error::ReadlineError;
@@ -147,9 +147,13 @@ fn main() -> RlResult<()> {
                 Err(e) => (Some(e), Vec::new(), None),
             };
 
-            let smt_output = export_smt_lib(
+            let smt_output = export_smt_lib_with_spec(
                 &graph,
                 "cli_input",
+                SmtSpecMetadata {
+                    formula_source: formula,
+                    eval_mode: if *strict { "strict" } else { "sc-bedrock" },
+                },
                 trace.as_deref(),
                 &sc_actions,
                 success_depths.as_deref(),
@@ -196,9 +200,13 @@ fn main() -> RlResult<()> {
                     Err(e) => (Some(e), Vec::new(), None),
                 };
 
-                let smt_output = export_smt_lib(
+                let smt_output = export_smt_lib_with_spec(
                     &graph,
                     "cli_input",
+                    SmtSpecMetadata {
+                        formula_source: formula,
+                        eval_mode: if *strict { "strict" } else { "sc-bedrock" },
+                    },
                     trace.as_deref(),
                     &sc_actions,
                     success_depths.as_deref(),

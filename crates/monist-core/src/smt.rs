@@ -104,6 +104,15 @@ pub fn sanitize_smt_comment(s: &str) -> String {
         .collect()
 }
 
+/// Optional originating formula specification metadata attached to exported
+/// SMT-LIB v2 blocks so Lean's `SmtIngest` can independently re-parse the formula
+/// and verify exact QF_LIA edge-set parity before certifying witnesses or cycles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SmtSpecMetadata<'a> {
+    pub formula_source: &'a str,
+    pub eval_mode: &'a str,
+}
+
 /// Exports a `GraphArena` stratification result in strict SMT-LIB v2 (`QF_LIA`) format.
 ///
 /// Edge `(u, v, w)` encodes `d[v] - d[u] <= w`:
@@ -120,6 +129,37 @@ pub fn export_smt_lib(
     sc_actions: &[String],
     success_depths: Option<&[i32]>,
 ) -> String {
+    export_smt_lib_inner(arena, formula_name, None, collision_trace, sc_actions, success_depths)
+}
+
+/// Exports an SMT-LIB v2 block with originating formula-source, evaluation-mode,
+/// and structured `:var-map` metadata for end-to-end spec-parity verification.
+pub fn export_smt_lib_with_spec(
+    arena: &GraphArena,
+    formula_name: &str,
+    spec: SmtSpecMetadata<'_>,
+    collision_trace: Option<&str>,
+    sc_actions: &[String],
+    success_depths: Option<&[i32]>,
+) -> String {
+    export_smt_lib_inner(
+        arena,
+        formula_name,
+        Some(spec),
+        collision_trace,
+        sc_actions,
+        success_depths,
+    )
+}
+
+fn export_smt_lib_inner(
+    arena: &GraphArena,
+    formula_name: &str,
+    spec: Option<SmtSpecMetadata<'_>>,
+    collision_trace: Option<&str>,
+    sc_actions: &[String],
+    success_depths: Option<&[i32]>,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     let is_sat = success_depths.is_some() && collision_trace.is_none();
 
@@ -132,6 +172,51 @@ pub fn export_smt_lib(
         ])
         .to_string(),
     );
+    if let Some(meta) = spec {
+        lines.push(
+            SExpr::list(vec![
+                SExpr::sym("set-info"),
+                SExpr::kw("formula-source"),
+                SExpr::str(meta.formula_source),
+            ])
+            .to_string(),
+        );
+        lines.push(
+            SExpr::list(vec![
+                SExpr::sym("set-info"),
+                SExpr::kw("eval-mode"),
+                SExpr::str(meta.eval_mode),
+            ])
+            .to_string(),
+        );
+        let var_map_entries: Vec<SExpr> = arena
+            .vars
+            .iter()
+            .enumerate()
+            .map(|(i, ScopedVar(v, scope))| match v {
+                Var::Free(name) => SExpr::list(vec![
+                    SExpr::sym(format!("v{}", i)),
+                    SExpr::sym("free"),
+                    SExpr::str(name),
+                    SExpr::int(*scope as i64),
+                ]),
+                Var::Bound(idx) => SExpr::list(vec![
+                    SExpr::sym(format!("v{}", i)),
+                    SExpr::sym("bound"),
+                    SExpr::int(*idx as i64),
+                    SExpr::int(*scope as i64),
+                ]),
+            })
+            .collect();
+        lines.push(
+            SExpr::list(vec![
+                SExpr::sym("set-info"),
+                SExpr::kw("var-map"),
+                SExpr::list(var_map_entries),
+            ])
+            .to_string(),
+        );
+    }
     lines.push(
         SExpr::list(vec![
             SExpr::sym("set-info"),
@@ -317,5 +402,27 @@ mod tests {
         let smt = export_smt_lib(&graph, "bad\"\n(assert false)", None, &[], Some(&[0]));
         assert!(!smt.contains("\n(assert false)"));
         assert!(smt.contains("(set-info :formula-name \"bad\"\" (assert false)\")"));
+    }
+
+    #[test]
+    fn test_export_with_spec_emits_formula_source_eval_mode_and_var_map() {
+        let mut graph = GraphArena::new();
+        let i0 = graph.add_var(ScopedVar(Var::Free("x".to_string()), 0));
+        let i1 = graph.add_var(ScopedVar(Var::Bound(0), 1));
+        graph.edges.push((i0, i1, 1, false));
+        let smt = export_smt_lib_with_spec(
+            &graph,
+            "spec_test",
+            SmtSpecMetadata {
+                formula_source: "forall y. x in y",
+                eval_mode: "strict",
+            },
+            None,
+            &[],
+            Some(&[0, 1]),
+        );
+        assert!(smt.contains("(set-info :formula-source \"forall y. x in y\")"));
+        assert!(smt.contains("(set-info :eval-mode \"strict\")"));
+        assert!(smt.contains("(set-info :var-map ((v0 free \"x\" 0) (v1 bound 0 1)))"));
     }
 }

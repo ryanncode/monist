@@ -26,7 +26,7 @@ Monist implements **Syntactic Monism**, shifting consistency enforcement from on
 * **Universal Set & Strongly Cantorian Bedrock**: Self-referential constants such as the Universal Set (`V ∈ V`) evaluate safely through a configurable Strongly Cantorian bedrock outside comprehensions, while comprehension interiors (`{x | ...}`) and undeclared self-membership remain strictly stratified. A `--strict` mode enforces pure Quine NF with no bedrock exemptions.
 * **GPU Interaction Combinators**: Validated formulas compile into combinator graphs and 32-bit 2-Symmetric Interaction Combinator (2-SIC) nets that reduce in parallel on WebGPU compute shaders (Metal, Vulkan, DX12) with an automatic CPU fallback.
 
-**The Dual-Verification Pipeline:** Monist pairs fast Rust execution with formal verification in its companion Lean 4 repository ([NF Sketches](https://github.com/ryanncode/nf-sketches)). The solver exports standard SMT-LIB v2 witnesses that Lean 4 independently ingests and checks against machine-checked soundness and completeness theorems. Standalone Rust outputs should be treated as advisory until certified through the Lean 4 differential pipeline.
+**The Dual-Verification Pipeline:** Monist pairs fast Rust execution with formal verification in its companion zero-Mathlib Lean 4 repository ([NF Sketches](https://github.com/ryanncode/nf-sketches)). The solver exports standard SMT-LIB v2 witnesses carrying both difference constraints and originating formula metadata, which Lean 4 independently re-parses and checks against zero-axiom checkers and machine-checked soundness and completeness theorems. Standalone Rust outputs should be treated as advisory until certified through the Lean 4 differential pipeline.
 
 ---
 
@@ -100,13 +100,13 @@ Build the Python extension locally with `maturin develop --manifest-path crates/
 The workspace separates parsing, constraint geometry, theorem proving, GPU interaction nets, and language bindings into focused crates.
 
 ### 1. `monist-core` & `monist-parser`: The Oracle Layer
-Parses ASCII and Unicode NF formulas into a De Bruijn-indexed AST with resource budgets and macro expansion, extracts difference constraints, and solves stratification through a three-tier equality BFS, Tarjan SCC + Kahn DAG, and checked Bellman-Ford + Karp MCM pipeline. Every witness and negative cycle is verified at runtime and exportable as standard SMT-LIB v2.
+Parses ASCII and Unicode NF formulas into a De Bruijn-indexed AST with resource budgets and macro expansion, extracts difference constraints, and solves stratification through a three-stage equality BFS, Tarjan SCC + Kahn DAG, and checked Bellman-Ford + exact Karp MCM pipeline. Every witness and negative cycle is verified at runtime, checked for representation invariance under renaming and operand permutation, and exported as standard SMT-LIB v2 with optional originating formula spec-parity metadata.
 
 ### 2. `monist-comb`: The Interaction Net Backend
-Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevation, supports bounded CPU normalization, and lowers nets into 32-bit 2-SIC interaction graphs executed across portable WebGPU compute shaders (`reduce.wgsl`) with a matching CPU fallback.
+Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevation, supports bounded CPU normalization, and lowers nets into 32-bit 2-SIC interaction graphs executed across portable WebGPU compute shaders (`reduce.wgsl`) with a matching CPU fallback. Includes a bounded-pole interactive realizability module (`realizability.rs`) mirrored in Lean's `UntypedComb.Realizability` to verify open-net convergence against Karp MCM step budgets across both CPU and GPU backends.
 
 ### 3. `monist-seq`: Sequent Calculus & ITP Engine
-Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, goal management, and JSON proof-session persistence synchronized with Lean 4's `parse-strat`.
+Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, goal management, JSON proof-session persistence synchronized with Lean 4's `parse-strat`, and genuine bounded-pole convergence telemetry.
 
 ### 4. `monist-wasm` & `tools/monist-console`: WebAssembly & Interactive Console
 Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, a strict/SC-bedrock toggle, and guided NF tutorials.

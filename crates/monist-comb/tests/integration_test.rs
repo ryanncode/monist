@@ -1,6 +1,10 @@
 use monist_comb::ast::{GNet, Node, Port, TAG_CON, TAG_DUP, TAG_ERA, TAG_NUM, TAG_OPR};
-use monist_comb::backend::WgpuExecutor;
+use monist_comb::backend::{count_active_wire_pairs, WgpuExecutor};
 use monist_comb::ir::Comb;
+use monist_comb::realizability::{
+    classify_gpu_outcome, couple_for_wire_arena, evaluate_gpu_in_pole, make_annihilation_net,
+    realizes_gpu_suite, CounterNet, PoleConfig, PoleOutcome,
+};
 
 #[cfg(test)]
 mod tests {
@@ -120,5 +124,59 @@ mod tests {
         let (gpu_net, _) = executor.execute(&gnet);
         assert_eq!(gpu_net.nodes[child as usize].port1().tag(), TAG_ERA);
         assert_eq!(gpu_net.nodes[child as usize].port2().tag(), TAG_ERA);
+    }
+
+    #[test]
+    fn test_realizability_cpu_vs_gpu_invariance() {
+        let executor = WgpuExecutor::new();
+
+        // 1. Commutation net (`41 -> 42`) under InspectOnly counter-net
+        let mut comm_net = GNet::new(128);
+        let opr_idx = comm_net.alloc_node(Port::new(TAG_NUM, 0), Port::new(TAG_NUM, 0));
+        let a_con = comm_net.alloc_node(Port::new(TAG_NUM, 41), Port::new(TAG_ERA, 0));
+        let b_dup = comm_net.alloc_node(Port::new(TAG_OPR, opr_idx), Port::new(TAG_ERA, 0));
+        let idx1 = comm_net.alloc_node(Port::new(TAG_CON, a_con), Port::new(TAG_ERA, 0));
+        let idx2 = comm_net.alloc_node(Port::new(TAG_DUP, b_dup), Port::new(TAG_ERA, 0));
+        let _wire = comm_net.alloc_node(Port::new(TAG_DUP, idx1), Port::new(TAG_CON, idx2));
+
+        let pole_ok = PoleConfig::new(64, 0);
+        let coupled = couple_for_wire_arena(&comm_net, &CounterNet::InspectOnly).unwrap();
+        let (cpu_net, cpu_state) = WgpuExecutor::execute_cpu_fallback(&coupled);
+        let cpu_outcome = classify_gpu_outcome(&cpu_net, &cpu_state, pole_ok);
+
+        let (gpu_net, gpu_state, gpu_outcome) =
+            evaluate_gpu_in_pole(&executor, &comm_net, &CounterNet::InspectOnly, pole_ok);
+
+        assert!(cpu_outcome.in_pole());
+        assert!(gpu_outcome.in_pole());
+        assert_eq!(count_active_wire_pairs(&cpu_net), 0);
+        assert_eq!(count_active_wire_pairs(&gpu_net), 0);
+        assert_eq!(
+            cpu_net.nodes[opr_idx as usize].port2(),
+            gpu_net.nodes[opr_idx as usize].port2()
+        );
+        assert_eq!(gpu_net.nodes[opr_idx as usize].port2(), Port::new(TAG_NUM, 42));
+        assert!(gpu_state.interactions >= 5);
+
+        // 2. Orthogonality suite invariance (annihilation + erasure)
+        let (base_net, p1, p2) = make_annihilation_net(64, 17, 29);
+        let suite = [CounterNet::CouplePorts(p1, p2), CounterNet::ErasePort(p1)];
+        assert!(realizes_gpu_suite(&executor, &base_net, &suite, pole_ok));
+
+        // 3. Negative-MCM zero-budget pole MUST reject identically on both CPU & GPU
+        let pole_neg = PoleConfig::new(0, 0);
+        let (_, _, neg_out) =
+            evaluate_gpu_in_pole(&executor, &comm_net, &CounterNet::InspectOnly, pole_neg);
+        assert_eq!(neg_out, PoleOutcome::NegativeCycleRegress);
+        assert!(!realizes_gpu_suite(&executor, &base_net, &suite, pole_neg));
+
+        // 4. Tight step budget MUST fail identically on both CPU & GPU
+        let pole_tight = PoleConfig::new(2, 0);
+        let cpu_tight = classify_gpu_outcome(&cpu_net, &cpu_state, pole_tight);
+        let (_, _, gpu_tight) =
+            evaluate_gpu_in_pole(&executor, &comm_net, &CounterNet::InspectOnly, pole_tight);
+        assert!(!cpu_tight.in_pole());
+        assert!(!gpu_tight.in_pole());
+        assert!(matches!(gpu_tight, PoleOutcome::StepBudgetExceeded { .. }));
     }
 }
