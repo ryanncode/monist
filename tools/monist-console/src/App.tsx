@@ -1,7 +1,51 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import ReactFlow, { Background, Controls, MarkerType } from 'reactflow';
+import type { Node, Edge } from 'reactflow';
+import 'reactflow/dist/style.css';
 import EvaluationWorker from './worker?worker';
 import { ReplConsole } from './ReplConsole';
+import { SyntaxToolkit } from './SyntaxToolkit';
+import {
+  GuidedTutorialBox,
+  TUTORIAL_QUINE_ATOM,
+  TUTORIAL_ITP_BASICS,
+  TUTORIAL_ITP_SUBSET_TRANS,
+  TUTORIAL_ITP_DISTRIBUTIVITY,
+  TUTORIAL_ITP_STRATEGIC_CUT,
+} from './GuidedTutorial';
+import type { TutorialStep } from './GuidedTutorial';
 import './index.css';
+
+interface GraphNodeDto {
+  id: number;
+  label: string;
+  scope: number;
+  depth: number | null;
+  scc: number;
+  in_cycle: boolean;
+}
+
+interface GraphEdgeDto {
+  id: string;
+  source: number;
+  target: number;
+  weight: number;
+  in_comp: boolean;
+  in_cycle: boolean;
+}
+
+interface EvalStats {
+  isStratified?: boolean;
+  iterations?: number;
+  mcm?: number;
+  isNfp?: boolean;
+  isNfi?: boolean;
+  scActions?: string[];
+  collisionTrace?: string | null;
+  nodes?: GraphNodeDto[];
+  edges?: GraphEdgeDto[];
+  error?: string;
+}
 
 const QuartoNavbar = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -24,14 +68,14 @@ const QuartoNavbar = () => {
   }, [lastScrollY]);
 
   return (
-    <header 
-      id="quarto-header" 
+    <header
+      id="quarto-header"
       className="headroom fixed-top"
       style={{
         transform: isVisible ? 'translateY(0)' : 'translateY(-100%)',
         transition: 'transform 0.3s ease-in-out',
         background: '#ffffff',
-        borderBottom: '1px solid #eaeaea'
+        borderBottom: '1px solid #eaeaea',
       }}
     >
       <nav className="navbar navbar-expand-lg" data-bs-theme="light">
@@ -41,7 +85,7 @@ const QuartoNavbar = () => {
           </button>
           <div className="navbar-brand-container mx-auto">
             <a className="navbar-brand" href="../index.html">
-              <span className="navbar-title" style={{fontWeight: 700}}>First Synthesis</span>
+              <span className="navbar-title" style={{ fontWeight: 700 }}>First Synthesis</span>
             </a>
           </div>
           <div className={`navbar-collapse collapse ${isOpen ? 'show' : ''}`} id="navbarCollapse">
@@ -64,176 +108,170 @@ const QuartoNavbar = () => {
   );
 };
 
-// GraphView visual component
-const GraphView = ({ stats }: { stats: any }) => {
+// Live ReactFlow topology view driven directly by WASM GraphArena nodes/edges
+const GraphView = ({ stats }: { stats: EvalStats | null }) => {
+  const { flowNodes, flowEdges } = useMemo(() => {
+    if (!stats || stats.error || !stats.nodes) {
+      return { flowNodes: [] as Node[], flowEdges: [] as Edge[] };
+    }
+
+    // Group nodes by depth (or circular layout when UNSAT / no depth assignment)
+    const byLevel = new Map<number, GraphNodeDto[]>();
+    const hasDepths = stats.nodes.some(n => n.depth !== null);
+
+    if (hasDepths) {
+      for (const n of stats.nodes) {
+        const lvl = n.depth ?? 0;
+        const arr = byLevel.get(lvl) ?? [];
+        arr.push(n);
+        byLevel.set(lvl, arr);
+      }
+    }
+
+    const total = Math.max(stats.nodes.length, 1);
+    const radius = Math.max(90, total * 28);
+
+    const nodes: Node[] = stats.nodes.map((n, idx) => {
+      let x = 0;
+      let y = 0;
+      if (hasDepths && n.depth !== null) {
+        const peers = byLevel.get(n.depth) ?? [n];
+        const col = peers.findIndex(p => p.id === n.id);
+        x = (col - (peers.length - 1) / 2) * 160 + 200;
+        y = -n.depth * 100 + 220;
+      } else {
+        const angle = (2 * Math.PI * idx) / total - Math.PI / 2;
+        x = Math.cos(angle) * radius + 220;
+        y = Math.sin(angle) * radius + 160;
+      }
+
+      const depthTag = n.depth !== null ? `d=${n.depth}` : 'cyclic';
+      return {
+        id: String(n.id),
+        position: { x, y },
+        data: { label: `${n.label} (${depthTag}, SCC#${n.scc})` },
+        style: {
+          border: n.in_cycle ? '2px solid #d32f2f' : '1.5px solid #111111',
+          background: n.in_cycle ? '#ffebee' : '#ffffff',
+          color: n.in_cycle ? '#b71c1c' : '#111111',
+          borderRadius: 4,
+          fontSize: 12,
+          fontFamily: 'Fira Code, monospace',
+          padding: '6px 10px',
+          fontWeight: n.in_cycle ? 700 : 500,
+        },
+      };
+    });
+
+    const edges: Edge[] = (stats.edges ?? []).map(e => ({
+      id: e.id,
+      source: String(e.source),
+      target: String(e.target),
+      label: `${e.weight >= 0 ? '+' : ''}${e.weight}`,
+      animated: e.in_cycle,
+      style: {
+        stroke: e.in_cycle ? '#d32f2f' : e.weight < 0 ? '#555555' : '#111111',
+        strokeWidth: e.in_cycle ? 2.5 : 1.5,
+      },
+      labelStyle: {
+        fill: e.in_cycle ? '#b71c1c' : '#333333',
+        fontWeight: e.in_cycle ? 700 : 500,
+        fontSize: 11,
+      },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: e.in_cycle ? '#d32f2f' : '#111111',
+      },
+    }));
+
+    return { flowNodes: nodes, flowEdges: edges };
+  }, [stats]);
+
   if (!stats) {
     return (
       <div className="graph-view-container">
-        <p style={{color: '#888', fontStyle: 'italic'}}>Awaiting matrix topology...</p>
+        <p style={{ color: '#888', fontStyle: 'italic' }}>Awaiting constraint graph topology...</p>
       </div>
     );
   }
 
-  const isStable = stats.isStratified;
-  const isError = stats.error !== undefined;
-
-  if (isError) {
+  if (stats.error) {
     return (
       <div className="graph-view-container">
-        <p style={{color: 'red', fontStyle: 'italic'}}>Syntax Error: Cannot construct topology.</p>
+        <p style={{ color: '#d32f2f', fontStyle: 'italic' }}>Parse / Evaluation Error: {stats.error}</p>
       </div>
     );
   }
 
-  const renderGraph = () => {
-    switch(stats.graphType) {
-      case 'basic_loop':
-        return (
-          <>
-            <path className="graph-edge stable" d="M 150,80 A 40,40 0 1,1 149.9,80" fill="transparent" markerEnd="url(#arrowhead)" />
-            <circle cx="150" cy="120" r="14" className="graph-node stable" />
-            <text x="150" y="160" textAnchor="middle" fontSize="10" fill="var(--mono-black)">Weight: 0</text>
-          </>
-        );
-      case 'kuratowski':
-        return (
-          <>
-            <path className="graph-edge stable" d="M 150,40 L 100,100" />
-            <path className="graph-edge stable" d="M 150,40 L 200,100" />
-            <path className="graph-edge stable" d="M 100,100 L 70,160" />
-            <path className="graph-edge stable" d="M 100,100 L 130,160" />
-            <path className="graph-edge stable" d="M 200,100 L 170,160" />
-            <path className="graph-edge stable" d="M 200,100 L 230,160" />
-            
-            <circle cx="150" cy="40" r="10" className="graph-node stable" />
-            <circle cx="100" cy="100" r="10" className="graph-node stable" />
-            <circle cx="200" cy="100" r="10" className="graph-node stable" />
-            <circle cx="70" cy="160" r="8" className="graph-node stable" />
-            <circle cx="130" cy="160" r="8" className="graph-node stable" />
-            <circle cx="170" cy="160" r="8" className="graph-node stable" />
-            <circle cx="230" cy="160" r="8" className="graph-node stable" />
-          </>
-        );
-      case 'specker_t_functor':
-        return (
-          <>
-            <path className="graph-edge stable" d="M 80,100 L 220,100" strokeWidth="4" markerEnd="url(#arrowhead)" />
-            <circle cx="80" cy="100" r="14" className="graph-node stable" />
-            <circle cx="220" cy="100" r="14" className="graph-node stable" />
-            <text x="150" y="90" textAnchor="middle" fontSize="12" fontWeight="bold" fill="var(--mono-black)">T-Functor [Stable]</text>
-          </>
-        );
-      case 'specker_erratic':
-        return (
-          <>
-            <path className="graph-edge erratic" d="M 80,100 C 120,50 180,50 220,100" fill="transparent" markerEnd="url(#arrowhead)" />
-            <path className="graph-edge erratic" d="M 220,100 C 180,150 120,150 80,100" fill="transparent" markerEnd="url(#arrowhead)" />
-            <circle cx="80" cy="100" r="14" className="graph-node erratic" />
-            <circle cx="220" cy="100" r="14" className="graph-node erratic" />
-            <text x="150" y="105" textAnchor="middle" fontSize="12" fontWeight="bold" fill="var(--mono-red)">-1 (Loop)</text>
-          </>
-        );
-      case 'agentic_reflection':
-        return (
-          <>
-            <path className="graph-edge stable" d="M 150,40 L 220,80 L 190,160 L 110,160 L 80,80 Z" fill="rgba(0,0,0,0.02)" />
-            <path className="graph-edge stable" d="M 150,40 L 190,160" />
-            <path className="graph-edge stable" d="M 150,40 L 110,160" />
-            <path className="graph-edge stable" d="M 220,80 L 110,160" />
-            <path className="graph-edge stable" d="M 220,80 L 80,80" />
-            <path className="graph-edge stable" d="M 190,160 L 80,80" />
-            
-            <circle cx="150" cy="40" r="8" className="graph-node stable" />
-            <circle cx="220" cy="80" r="8" className="graph-node stable" />
-            <circle cx="190" cy="160" r="8" className="graph-node stable" />
-            <circle cx="110" cy="160" r="8" className="graph-node stable" />
-            <circle cx="80" cy="80" r="8" className="graph-node stable" />
-          </>
-        );
-      case 'holographic_sieve':
-        return (
-          <>
-            <path className="graph-edge stable" d="M 150,100 L 80,30" strokeDasharray="2,2" />
-            <path className="graph-edge stable" d="M 150,100 L 220,30" strokeDasharray="2,2" />
-            <path className="graph-edge stable" d="M 150,100 L 260,100" strokeDasharray="2,2" />
-            <path className="graph-edge stable" d="M 150,100 L 220,170" strokeDasharray="2,2" />
-            <path className="graph-edge stable" d="M 150,100 L 80,170" strokeDasharray="2,2" />
-            <path className="graph-edge stable" d="M 150,100 L 40,100" strokeDasharray="2,2" />
-            
-            <circle cx="150" cy="100" r="20" className="graph-node stable" />
-            <circle cx="150" cy="100" r="16" fill="#fff" />
-            <circle cx="150" cy="100" r="6" className="graph-node stable" />
-            
-            <circle cx="80" cy="30" r="5" className="graph-node stable" />
-            <circle cx="220" cy="30" r="5" className="graph-node stable" />
-            <circle cx="260" cy="100" r="5" className="graph-node stable" />
-            <circle cx="220" cy="170" r="5" className="graph-node stable" />
-            <circle cx="80" cy="170" r="5" className="graph-node stable" />
-            <circle cx="40" cy="100" r="5" className="graph-node stable" />
-          </>
-        );
-      default:
-        return isStable ? (
-          <>
-            <path className="graph-edge stable" d="M 50,100 L 140,50" markerEnd="url(#arrowhead)" />
-            <path className="graph-edge stable" d="M 150,50 L 250,100" markerEnd="url(#arrowhead)" />
-            <path className="graph-edge stable" d="M 50,100 L 140,150" markerEnd="url(#arrowhead)" />
-            <path className="graph-edge stable" d="M 150,150 L 250,100" markerEnd="url(#arrowhead)" />
-            <circle cx="50" cy="100" r="12" className="graph-node stable" />
-            <circle cx="150" cy="50" r="12" className="graph-node stable" />
-            <circle cx="150" cy="150" r="12" className="graph-node stable" />
-            <circle cx="250" cy="100" r="12" className="graph-node stable" />
-          </>
-        ) : (
-          <>
-            <path className="graph-edge erratic" d="M 150,100 C 100,50 200,50 150,100" fill="transparent" markerEnd="url(#arrowhead)" />
-            <path className="graph-edge erratic" d="M 150,100 C 200,150 100,150 150,100" fill="transparent" markerEnd="url(#arrowhead)" />
-            <circle cx="150" cy="100" r="10" className="graph-node erratic" />
-          </>
-        );
-    }
-  };
+  const isStable = Boolean(stats.isStratified);
 
   return (
-    <div className="graph-view-container">
-      <svg width="300" height="200" viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-            <polygon points="0 0, 10 3.5, 0 7" fill={isStable ? "rgba(0,0,0,1)" : "rgba(211,47,47,1)"} />
-          </marker>
-        </defs>
-        
-        {renderGraph()}
-      </svg>
-      {isStable ? (
-        <div style={{position: 'absolute', bottom: '10px', right: '15px', color: 'var(--mono-black)', fontSize: '0.8rem', fontWeight: 600}}>TOPOLOGY: STABLE</div>
+    <div className="graph-view-container" style={{ width: '100%', height: '340px', position: 'relative' }}>
+      {flowNodes.length === 0 ? (
+        <p style={{ color: '#666', fontStyle: 'italic' }}>No variables extracted.</p>
       ) : (
-        <div style={{position: 'absolute', bottom: '10px', right: '15px', color: 'var(--mono-red)', fontSize: '0.8rem', fontWeight: 600}}>EXTENSIONALITY COLLISION</div>
+        <ReactFlow
+          nodes={flowNodes}
+          edges={flowEdges}
+          fitView
+          nodesConnectable={false}
+          elementsSelectable
+        >
+          <Background gap={16} size={1} color="#e5e5e5" />
+          <Controls showInteractive={false} />
+        </ReactFlow>
       )}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: '10px',
+          right: '15px',
+          color: isStable ? 'var(--mono-black)' : 'var(--mono-red)',
+          background: 'rgba(255,255,255,0.9)',
+          padding: '2px 8px',
+          border: `1px solid ${isStable ? '#111' : '#d32f2f'}`,
+          fontSize: '0.75rem',
+          fontWeight: 700,
+          zIndex: 5,
+        }}
+      >
+        {isStable ? 'TOPOLOGY: STRATIFIED' : 'EXTENSIONALITY COLLISION'}
+      </div>
     </div>
   );
 };
 
 const CHALLENGES = [
-  { title: "Level 1: The Basic Loop", desc: "Can you construct a topological cycle that evaluates cleanly without generating a negative weight? Think about sets that map strictly to themselves without inversion (e.g. Quine Atoms)." },
-  { title: "Level 2: The Extensionality Trap", desc: "Create a set membership graph (using comprehensions) that causes the engine to detect a negative-weight cycle (-1) and halt at exactly 0 safe iterations. (Hint: self-reference with negation)." },
-  { title: "Level 3: Burali-Forti Bypass", desc: "Assume the T-Functor Synthesis is enabled. Can you map a disjoint weight elevation (like the set of all ordinal numbers) without triggering a hard Extensionality Collision?" },
-  { title: "Level 4: Holographic State Collapse", desc: "Write a logic proposition that forces a continuous state into a discrete phase space using a Strongly Cantorian Cut (SC_CUT), ensuring an O(1) sweep evaluation." },
-  { title: "Level 5: Transfinite Agentic Reflection", desc: "Construct an Agentic Reflection graph where a node simulates its own future interaction cost, mathematically bounding its own algorithmic friction before execution." }
+  {
+    title: 'Level 1: Universal Set SC Bedrock',
+    desc: 'Evaluate `V in V` with SC-Bedrock enabled, then uncheck SC-Bedrock to switch to strict pure Quine NF and observe the Extensionality Collision.',
+  },
+  {
+    title: 'Level 2: The Extensionality Trap',
+    desc: 'Evaluate `{x | ~(x in x)} in {x | ~(x in x)}` and inspect the Graph View to see the red -1 self-loop that halts evaluation at 0 safe iterations.',
+  },
+  {
+    title: 'Level 3: Comprehension Boundary Protection',
+    desc: 'Even when `V` is declared in SC-Bedrock, evaluate `{V | V in V}` to verify that comprehension interiors remain strictly stratified.',
+  },
+  {
+    title: 'Level 4: Quine Type-Level Ordered Pairs',
+    desc: 'Compare Kuratowski pairs `{{x}, {x, y}} = {{a}, {a, b}}` against Quine flat pairs `QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)` in the Graph View.',
+  },
+  {
+    title: 'Level 5: Strict Stratum Contradiction',
+    desc: 'Construct an asymmetric stratum contradiction `x < y /\\ y < x` and inspect the certified negative cycle in the SMT-LIB v2 Formal Witness tab.',
+  },
 ];
 
-import { SyntaxToolkit } from './SyntaxToolkit';
-import { GuidedTutorialBox, TUTORIAL_ITP_BASICS, TUTORIAL_ITP_SUBSET_TRANS, TUTORIAL_ITP_DISTRIBUTIVITY, TUTORIAL_ITP_STRATEGIC_CUT } from './GuidedTutorial';
-import type { TutorialStep } from './GuidedTutorial';
-
 export default function App() {
-  const [appMode, setAppMode] = useState<'checker'|'repl'>('checker');
+  const [appMode, setAppMode] = useState<'checker' | 'repl'>('checker');
   const [tokens, setTokens] = useState<string[]>(['forall', 'x', '.', 'x', '=', 'x']);
   const query = tokens.join(' ');
   const [smtWitness, setSmtWitness] = useState<string | null>(null);
-  const [stats, setStats] = useState<any>(null);
+  const [stats, setStats] = useState<EvalStats | null>(null);
   const [activeChallenge, setActiveChallenge] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<'smt'|'stats'|'graph'>('smt');
+  const [activeTab, setActiveTab] = useState<'smt' | 'stats' | 'graph'>('smt');
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [activeTutorial, setActiveTutorial] = useState<TutorialStep[] | null>(null);
   const [lastEvaluatedQuery, setLastEvaluatedQuery] = useState<string>('');
@@ -242,131 +280,112 @@ export default function App() {
   const reqIdRef = useRef<number>(0);
   const debounceTimerRef = useRef<number | null>(null);
 
-  // Engine Settings State
-  const [useTFunctor, setUseTFunctor] = useState(false);
+  // Real Engine Settings wired directly to WASM evaluate_formula_with_options
   const [useSCBedrock, setUseSCBedrock] = useState(true);
-  const [overrideK, setOverrideK] = useState(false);
   const [traceTopology, setTraceTopology] = useState(false);
+  const [scConstants, setScConstants] = useState('V');
 
   useEffect(() => {
     workerRef.current = new EvaluationWorker();
     return () => workerRef.current?.terminate();
   }, []);
 
-  const finishEval = useCallback((s: any, w: string) => {
-    let header = "";
-    if (useTFunctor) header += "; [METADATA] T-Functor Synthesis: ACTIVE\n";
-    if (useSCBedrock) header += "; [METADATA] SC-Bedrock Daemon: ACTIVE\n";
-    if (overrideK) header += "; [METADATA] K-Iteration Bounds: OVERRIDDEN (Simulation Only)\n";
-    if (traceTopology) header += "; [METADATA] Tarjan/Karp Trace (MCM): ENABLED\n";
-    if (header !== "") header += "\n";
+  const scheduleEval = useCallback(
+    (q: string) => {
+      if (!workerRef.current) return;
+      reqIdRef.current += 1;
+      const currentReqId = reqIdRef.current;
 
-    if (overrideK && s && !s.isStratified) {
-      s.iterations = "∞ (UNSAFE)";
-    }
+      setIsEvaluating(true);
+      const worker = workerRef.current;
 
-    setSmtWitness(header + w);
-    setStats(s);
-    setIsEvaluating(false);
-  }, [useTFunctor, useSCBedrock, overrideK, traceTopology]);
+      let timeoutId = 0;
+
+      worker.onmessage = (e) => {
+        const { id, success, data, error } = e.data;
+        if (id !== reqIdRef.current) return;
+
+        clearTimeout(timeoutId);
+
+        if (!success) {
+          setSmtWitness(null);
+          setStats({ error });
+          setIsEvaluating(false);
+          return;
+        }
+
+        const s: EvalStats = {
+          isStratified: data.is_stratified,
+          iterations: data.max_k_iterations,
+          mcm: data.mcm,
+          isNfp: data.is_nfp,
+          isNfi: data.is_nfi,
+          scActions: data.sc_actions ?? [],
+          collisionTrace: data.collision_trace ?? null,
+          nodes: data.nodes ?? [],
+          edges: data.edges ?? [],
+        };
+        setSmtWitness(data.smt_witness || 'No witness generated.');
+        setStats(s);
+        setIsEvaluating(false);
+      };
+
+      worker.postMessage({
+        id: currentReqId,
+        query: q,
+        useSCBedrock,
+        traceTopology,
+        scConstants,
+      });
+      setLastEvaluatedQuery(q);
+
+      timeoutId = window.setTimeout(() => {
+        if (reqIdRef.current === currentReqId) {
+          workerRef.current?.terminate();
+          workerRef.current = new EvaluationWorker();
+          setSmtWitness(null);
+          setStats({ error: 'Worker timeout (evaluation took too long)' });
+          setIsEvaluating(false);
+        }
+      }, 5000);
+    },
+    [useSCBedrock, traceTopology, scConstants]
+  );
+
+  const runEval = useCallback(
+    (q: string) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        scheduleEval(q);
+      }, 50);
+    },
+    [scheduleEval]
+  );
 
   useEffect(() => {
-    runEval(tokens.join(' '));
-  }, [tokens]);
-
-  const scheduleEval = useCallback((q: string) => {
-    if (!workerRef.current) return;
-    reqIdRef.current += 1;
-    const currentReqId = reqIdRef.current;
-    
-    setIsEvaluating(true);
-    const worker = workerRef.current;
-    if (!worker) return;
-
-    let graphType = 'default';
-    if (q.includes("Omega") || q.includes("Ω")) graphType = 'basic_loop';
-    else if (q.includes("{{x}") || q.includes("{{a}")) graphType = 'kuratowski';
-    else if (q.includes("Phi") || q.includes("Φ")) graphType = useTFunctor ? 'specker_t_functor' : 'specker_erratic';
-    else if (q.includes("agent_core") || q.includes("simulate")) graphType = 'agentic_reflection';
-    else if (q.includes("SC_CUT") || q.includes("exclusionIndex")) graphType = 'holographic_sieve';
-
-    let timeoutId: number;
-
-    worker.onmessage = (e) => {
-      const { id, success, data, error } = e.data;
-      if (id !== reqIdRef.current) return;
-      
-      clearTimeout(timeoutId);
-
-      if (!success) {
-         setSmtWitness(null);
-         setStats({ error });
-         setIsEvaluating(false);
-         return;
-      }
-
-      const s = {
-        isStratified: data.is_stratified,
-        iterations: data.max_k_iterations,
-        mcm: data.mcm,
-        graphType
-      };
-      const w = data.smt_witness || 'No witness generated.';
-      finishEval(s, w);
-    };
-
-    worker.postMessage({ id: currentReqId, query: q });
-    setLastEvaluatedQuery(q);
-    
-    // Safety timeout for UI responsiveness (kill worker if it hangs)
-    timeoutId = window.setTimeout(() => {
-       if (reqIdRef.current === currentReqId) {
-           workerRef.current?.terminate();
-           workerRef.current = new EvaluationWorker();
-           setSmtWitness(null);
-           setStats({ error: "Worker timeout (evaluation took too long)" });
-           setIsEvaluating(false);
-       }
-    }, 5000);
-  }, [useTFunctor, finishEval]);
-
-  const runEval = useCallback((q: string) => {
-    if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
+    if (appMode === 'checker') {
+      runEval(tokens.join(' '));
     }
-    debounceTimerRef.current = window.setTimeout(() => {
-        scheduleEval(q);
-    }, 50);
-  }, [scheduleEval]);
+  }, [tokens, useSCBedrock, traceTopology, scConstants, appMode, runEval]);
 
   const cancelExecution = useCallback(() => {
     if (workerRef.current) {
-        workerRef.current.terminate();
-        workerRef.current = new EvaluationWorker();
-        reqIdRef.current += 1;
-        setSmtWitness(null);
-        setStats({ error: "Execution cancelled by user." });
-        setIsEvaluating(false);
+      workerRef.current.terminate();
+      workerRef.current = new EvaluationWorker();
+      reqIdRef.current += 1;
+      setSmtWitness(null);
+      setStats({ error: 'Execution cancelled by user.' });
+      setIsEvaluating(false);
     }
   }, []);
 
   const handleRun = () => runEval(query);
-
-  const loadExample = (formula: string) => {
-    setTokens([formula]);
-  };
-
-  const insertSyntax = (code: string) => {
-    setTokens(prev => [...prev, code]);
-  };
-
-  const backspaceSyntax = () => {
-    setTokens(prev => prev.slice(0, -1));
-  };
-
-  const clearSyntax = () => {
-    setTokens([]);
-  };
+  const loadExample = (formula: string) => setTokens([formula]);
+  const insertSyntax = (code: string) => setTokens(prev => [...prev, code]);
+  const backspaceSyntax = () => setTokens(prev => prev.slice(0, -1));
+  const clearSyntax = () => setTokens([]);
 
   const handleQueryChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     let val = e.target.value;
@@ -380,115 +399,253 @@ export default function App() {
       <div className="container">
         <div className="hero-section">
           <h1>Monist Console</h1>
-          <p className="lead" style={{fontSize: '1.15rem', fontWeight: 300, maxWidth: '800px', marginBottom: '2rem'}}>Spatial graph reduction and bounds checking.</p>
+          <p className="lead" style={{ fontSize: '1.15rem', fontWeight: 300, maxWidth: '800px', marginBottom: '2rem' }}>
+            Spatial graph stratification, certified SMT-LIB v2 witnesses, and interactive NF theorem proving.
+          </p>
         </div>
 
         <div className="app-mode-tabs" style={{ marginBottom: '20px' }}>
-          <button className={`tab-btn ${appMode === 'checker' ? 'active' : ''}`} onClick={() => { setAppMode('checker'); setActiveTutorial(null); }} style={{ fontSize: '1.1rem', padding: '10px 20px' }}>Automated Bounds Checker</button>
-          <button className={`tab-btn ${appMode === 'repl' ? 'active' : ''}`} onClick={() => { setAppMode('repl'); setActiveTutorial(null); }} style={{ fontSize: '1.1rem', padding: '10px 20px' }}>Interactive Prover REPL</button>
+          <button
+            className={`tab-btn ${appMode === 'checker' ? 'active' : ''}`}
+            onClick={() => {
+              setAppMode('checker');
+              setActiveTutorial(null);
+            }}
+            style={{ fontSize: '1.1rem', padding: '10px 20px' }}
+          >
+            Automated Bounds Checker
+          </button>
+          <button
+            className={`tab-btn ${appMode === 'repl' ? 'active' : ''}`}
+            onClick={() => {
+              setAppMode('repl');
+              setActiveTutorial(null);
+            }}
+            style={{ fontSize: '1.1rem', padding: '10px 20px' }}
+          >
+            Interactive Prover REPL
+          </button>
         </div>
 
         {appMode === 'repl' && (
-           <ReplConsole workerRef={workerRef} onCommandExecuted={setLastEvaluatedQuery} />
+          <ReplConsole workerRef={workerRef} onCommandExecuted={setLastEvaluatedQuery} />
         )}
 
         {appMode === 'checker' && (
           <>
             {activeChallenge !== null && (
-          <div className="active-challenge-box">
-            <h4>{CHALLENGES[activeChallenge].title}</h4>
-            <p>{CHALLENGES[activeChallenge].desc}</p>
-            <button className="btn-close-challenge" onClick={() => setActiveChallenge(null)}>Dismiss Challenge</button>
-          </div>
-        )}
-
-        <div className="ide-grid">
-          {/* Column 1: Editor, Settings & Syntax */}
-          <div className="editor-sidebar">
-            <div className="editor-section">
-              <textarea 
-                className="query-input"
-                value={query}
-                onChange={handleQueryChange}
-                placeholder="Enter formal logic here..."
-                rows={6}
-                spellCheck={false}
-              />
-              <div className="tools-bar" style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'stretch' }}>
-                <button className="btn-primary rounded-0" onClick={handleRun} disabled={isEvaluating} style={{ padding: '0.4rem 1rem', margin: 0, borderRadius: 0 }}>
-                  {isEvaluating ? 'Evaluating...' : 'Evaluate'}
+              <div className="active-challenge-box">
+                <h4>{CHALLENGES[activeChallenge].title}</h4>
+                <p>{CHALLENGES[activeChallenge].desc}</p>
+                <button className="btn-close-challenge" onClick={() => setActiveChallenge(null)}>
+                  Dismiss Challenge
                 </button>
-                <div style={{ display: 'flex', flexDirection: 'row', gap: '10px', flexWrap: 'wrap' }}>
-                  <button className="btn-secondary rounded-0" style={{ flex: 1, padding: '0.4rem 1rem', borderRadius: 0 }} onClick={backspaceSyntax}>&#9003; Backspace</button>
-                  <button className="btn-secondary rounded-0" style={{ flex: 1, padding: '0.4rem 1rem', borderRadius: 0 }} onClick={clearSyntax}>Clear</button>
-                  <button className="btn-primary rounded-0" onClick={cancelExecution} disabled={!isEvaluating} style={{ flex: 1, padding: '0.4rem 1rem', margin: 0, borderRadius: 0, backgroundColor: isEvaluating ? '#dc3545' : '#6c757d', borderColor: isEvaluating ? '#dc3545' : '#6c757d', color: 'white' }}>
-                    Cancel
+              </div>
+            )}
+
+            <div className="ide-grid">
+              {/* Column 1: Editor, Settings & Syntax */}
+              <div className="editor-sidebar">
+                <div className="editor-section">
+                  <textarea
+                    className="query-input"
+                    value={query}
+                    onChange={handleQueryChange}
+                    placeholder="Enter formal logic here (e.g. forall x . x = x)..."
+                    rows={6}
+                    spellCheck={false}
+                  />
+                  <div className="tools-bar" style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'stretch' }}>
+                    <button
+                      className="btn-primary rounded-0"
+                      onClick={handleRun}
+                      disabled={isEvaluating}
+                      style={{ padding: '0.4rem 1rem', margin: 0, borderRadius: 0 }}
+                    >
+                      {isEvaluating ? 'Evaluating...' : 'Evaluate'}
+                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'row', gap: '10px', flexWrap: 'wrap' }}>
+                      <button className="btn-secondary rounded-0" style={{ flex: 1, padding: '0.4rem 1rem', borderRadius: 0 }} onClick={backspaceSyntax}>
+                        &#9003; Backspace
+                      </button>
+                      <button className="btn-secondary rounded-0" style={{ flex: 1, padding: '0.4rem 1rem', borderRadius: 0 }} onClick={clearSyntax}>
+                        Clear
+                      </button>
+                      <button
+                        className="btn-primary rounded-0"
+                        onClick={cancelExecution}
+                        disabled={!isEvaluating}
+                        style={{
+                          flex: 1,
+                          padding: '0.4rem 1rem',
+                          margin: 0,
+                          borderRadius: 0,
+                          backgroundColor: isEvaluating ? '#dc3545' : '#6c757d',
+                          borderColor: isEvaluating ? '#dc3545' : '#6c757d',
+                          color: 'white',
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <SyntaxToolkit onInsert={insertSyntax} />
+              </div>
+
+              {/* Column 2: Output Panels */}
+              <div className="output-section panel-card">
+                <div
+                  className="engine-toggles"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '10px',
+                    paddingBottom: '10px',
+                    borderBottom: '1px solid var(--border-color)',
+                    marginBottom: '10px',
+                    alignItems: 'center',
+                  }}
+                >
+                  <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={useSCBedrock}
+                      onChange={e => setUseSCBedrock(e.target.checked)}
+                    />{' '}
+                    SC-Bedrock (V ∈ V)
+                  </label>
+                  <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={traceTopology}
+                      onChange={e => setTraceTopology(e.target.checked)}
+                    />{' '}
+                    Trace Tarjan / Karp
+                  </label>
+                  <label
+                    className="tool-toggle"
+                    style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}
+                  >
+                    <span>SC Constants:</span>
+                    <input
+                      type="text"
+                      value={scConstants}
+                      disabled={!useSCBedrock}
+                      onChange={e => setScConstants(e.target.value)}
+                      placeholder="V, Omega"
+                      style={{
+                        flex: 1,
+                        padding: '2px 6px',
+                        fontFamily: 'Fira Code, monospace',
+                        fontSize: '0.8rem',
+                        border: '1px solid #ccc',
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="tabs-header">
+                  <button className={`tab-btn ${activeTab === 'smt' ? 'active' : ''}`} onClick={() => setActiveTab('smt')}>
+                    Formal Witness
                   </button>
+                  <button className={`tab-btn ${activeTab === 'stats' ? 'active' : ''}`} onClick={() => setActiveTab('stats')}>
+                    Execution Stats
+                  </button>
+                  <button className={`tab-btn ${activeTab === 'graph' ? 'active' : ''}`} onClick={() => setActiveTab('graph')}>
+                    Graph View ({stats?.nodes?.length ?? 0})
+                  </button>
+                </div>
+
+                <div className="tab-content">
+                  {activeTab === 'smt' && (
+                    <pre className="smt-output">{smtWitness || 'Awaiting evaluation...'}</pre>
+                  )}
+
+                  {activeTab === 'stats' && (
+                    <div className="stats-list">
+                      {stats ? (
+                        stats.error ? (
+                          <div className="error-box">{stats.error}</div>
+                        ) : (
+                          <>
+                            <div className="stat-item">
+                              <span className="stat-label">Stratified Topology</span>
+                              <span className={`stat-value ${stats.isStratified ? 'success' : 'error'}`}>
+                                {stats.isStratified ? 'YES' : 'NO'}
+                              </span>
+                            </div>
+                            <div className="stat-item">
+                              <span className="stat-label">
+                                Max K-Iterations{' '}
+                                <span
+                                  className="tooltip-wrap"
+                                  data-tooltip="Bounded iteration budget computed from the constraint graph."
+                                >
+                                  ?
+                                </span>
+                              </span>
+                              <span className="stat-value">{stats.iterations ?? 0}</span>
+                            </div>
+                            <div className="stat-item">
+                              <span className="stat-label">
+                                Minimum Cycle Mean (MCM){' '}
+                                <span
+                                  className="tooltip-wrap"
+                                  data-tooltip="Karp's MCM detects negative-weight cycles (< 0 = Extensionality Collision)."
+                                >
+                                  ?
+                                </span>
+                              </span>
+                              <span className={`stat-value ${(stats.mcm ?? 0) < 0 ? 'error' : ''}`}>
+                                {(stats.mcm ?? 0).toFixed(4)}
+                              </span>
+                            </div>
+                            <div className="stat-item">
+                              <span className="stat-label">Subsystems (NFP / NFI)</span>
+                              <span className="stat-value">
+                                {stats.isNfp ? 'NFP' : '—'} / {stats.isNfi ? 'NFI' : '—'}
+                              </span>
+                            </div>
+                            <div className="stat-item">
+                              <span className="stat-label">Graph Size</span>
+                              <span className="stat-value">
+                                {stats.nodes?.length ?? 0} nodes, {stats.edges?.length ?? 0} edges
+                              </span>
+                            </div>
+                            {stats.scActions && stats.scActions.length > 0 && (
+                              <div className="stat-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+                                <span className="stat-label">SC Bedrock Neutralizations</span>
+                                {stats.scActions.map((act, idx) => (
+                                  <code key={idx} style={{ fontSize: '0.8rem' }}>{act}</code>
+                                ))}
+                              </div>
+                            )}
+                            {stats.collisionTrace && (
+                              <div className="error-box" style={{ marginTop: '8px', whiteSpace: 'pre-wrap' }}>
+                                {stats.collisionTrace}
+                              </div>
+                            )}
+                          </>
+                        )
+                      ) : (
+                        <p style={{ color: '#888', fontStyle: 'italic' }}>
+                          {isEvaluating ? 'Evaluating Formula...' : 'Awaiting evaluation...'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {activeTab === 'graph' && <GraphView stats={stats} />}
                 </div>
               </div>
             </div>
-
-            <SyntaxToolkit onInsert={insertSyntax} />
-          </div>
-
-          {/* Column 2: Output Panels */}
-          <div className="output-section panel-card">
-            <div className="engine-toggles" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', paddingBottom: '10px', borderBottom: '1px solid var(--border-color)', marginBottom: '10px' }}>
-              <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}><input type="checkbox" checked={useTFunctor} onChange={e => setUseTFunctor(e.target.checked)} /> T-Functor Synthesis</label>
-              <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}><input type="checkbox" checked={useSCBedrock} onChange={e => setUseSCBedrock(e.target.checked)} /> SC-Bedrock Daemon</label>
-              <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}><input type="checkbox" checked={overrideK} onChange={e => setOverrideK(e.target.checked)} /> Sim Override K-Limits</label>
-              <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}><input type="checkbox" checked={traceTopology} onChange={e => setTraceTopology(e.target.checked)} /> Trace Tarjan/Karp</label>
-            </div>
-            <div className="tabs-header">
-              <button className={`tab-btn ${activeTab === 'smt' ? 'active' : ''}`} onClick={() => setActiveTab('smt')}>Formal Witness</button>
-              <button className={`tab-btn ${activeTab === 'stats' ? 'active' : ''}`} onClick={() => setActiveTab('stats')}>Execution Stats</button>
-              <button className={`tab-btn ${activeTab === 'graph' ? 'active' : ''}`} onClick={() => setActiveTab('graph')}>Graph View</button>
-            </div>
-            
-            <div className="tab-content">
-              {activeTab === 'smt' && (
-                <pre className="smt-output">{smtWitness || 'Awaiting evaluation...'}</pre>
-              )}
-              
-              {activeTab === 'stats' && (
-                <div className="stats-list">
-                  {stats ? (
-                    stats.error ? (
-                      <div className="error-box">{stats.error}</div>
-                    ) : (
-                      <>
-                        <div className="stat-item">
-                          <span className="stat-label">Stratified Topology</span>
-                          <span className={`stat-value ${stats.isStratified ? 'success' : 'error'}`}>{stats.isStratified ? 'YES' : 'NO'}</span>
-                        </div>
-                        <div className="stat-item">
-                          <span className="stat-label">Max K-Iterations <span className="tooltip-wrap" data-tooltip="Tracks recursive depth limits per Buss's Bounded Arithmetic to halt execution loops safely.">?</span></span>
-                          <span className="stat-value">{stats.iterations}</span>
-                        </div>
-                        <div className="stat-item">
-                          <span className="stat-label">Minimum Cycle Mean (MCM) <span className="tooltip-wrap" data-tooltip="Karp's MCM identifies negative-weight cycles natively. Values &lt; 0 indicate an Extensionality Collision.">?</span></span>
-                          <span className={`stat-value ${stats.mcm < 0 ? 'error' : ''}`}>{stats.mcm.toFixed(4)}</span>
-                        </div>
-                      </>
-                    )
-                  ) : (
-                    <p style={{color: '#888', fontStyle: 'italic'}}>
-                      {isEvaluating ? 'Evaluating Formula...' : 'Awaiting evaluation...'}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {activeTab === 'graph' && (
-                <GraphView stats={stats} />
-              )}
-            </div>
-          </div>
-        </div>
-        </>
+          </>
         )}
+
         {activeTutorial && (
-           <GuidedTutorialBox lastCommand={lastEvaluatedQuery} lastStats={stats} tutorial={activeTutorial} />
+          <GuidedTutorialBox lastCommand={lastEvaluatedQuery} lastStats={stats} tutorial={activeTutorial} />
         )}
 
         {/* Bottom Dashboard */}
@@ -498,36 +655,68 @@ export default function App() {
             <div className="tutorial-list">
               {appMode === 'repl' ? (
                 <>
-                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_BASICS)}>Your First Proof (P → P)</button>
-                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_SUBSET_TRANS)}>Transitivity of Subset</button>
-                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_DISTRIBUTIVITY)}>Distributivity (Intersection/Union)</button>
-                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_STRATEGIC_CUT)}>Strategic Cut (Bounding Union)</button>
+                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_BASICS)}>
+                    Your First Proof (x = y → x = y)
+                  </button>
+                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_SUBSET_TRANS)}>
+                    Transitivity of Subset
+                  </button>
+                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_DISTRIBUTIVITY)}>
+                    Distributivity (Intersection/Union)
+                  </button>
+                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_ITP_STRATEGIC_CUT)}>
+                    Strategic Cut (Bounding Union)
+                  </button>
                 </>
               ) : (
                 <>
-                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample("forall x . x = x"); }}>ZFC Well-Founded Identity</button>
-                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample("{x | ~(x in x)} in {x | ~(x in x)}"); }}>Russell's Paradox</button>
-                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample("Omega = {Omega}"); }}>The Quine Atom (0-weight loop)</button>
-                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample("{{x}, {x, y}} = {{a}, {a, b}}"); }}>Kuratowski Ordered Pair</button>
-                  <button className="btn-tut" onClick={() => loadExample("Phi(m) = Phi(T(m))")}>Specker's Refutation</button>
-                  <button className="btn-tut" onClick={() => loadExample("simulate_hypothetical(agent_core, action)")}>Agentic Reflection</button>
-                  <button className="btn-tut" onClick={() => loadExample("SC_CUT(exclusionIndex[isCorrupted, isExpired])")}>Holographic Sieve</button>
+                  <button className="btn-tut" onClick={() => setActiveTutorial(TUTORIAL_QUINE_ATOM)}>
+                    Interactive: V ∈ V &amp; Russell&apos;s Paradox
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('forall x . x = x'); }}>
+                    ZFC Well-Founded Identity
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('{x | ~(x in x)} in {x | ~(x in x)}'); }}>
+                    Russell&apos;s Paradox (Collision)
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('V in V'); }}>
+                    Universal Set V ∈ V (SC Bedrock)
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('Omega = {Omega}'); }}>
+                    Quine Atom (Strict Comprehension Check)
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('{{x}, {x, y}} = {{a}, {a, b}}'); }}>
+                    Kuratowski Ordered Pair
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)'); }}>
+                    Quine Flat Ordered Pair
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('x < y /\\ y < x'); }}>
+                    Burali-Forti Strict Stratum Cycle
+                  </button>
                 </>
               )}
             </div>
           </div>
 
           {appMode === 'checker' && (
-          <div className="dashboard-card panel-card">
-            <h3>Tactical Challenges</h3>
-            <ul className="tutorial-list">
-              {CHALLENGES.map((chal, i) => (
-                <button key={i} className="btn-tut" onClick={() => { setActiveChallenge(i); window.scrollTo(0, 0); }}>
-                  {chal.title}
-                </button>
-              ))}
-            </ul>
-          </div>
+            <div className="dashboard-card panel-card">
+              <h3>Tactical Challenges</h3>
+              <ul className="tutorial-list">
+                {CHALLENGES.map((chal, i) => (
+                  <button
+                    key={i}
+                    className="btn-tut"
+                    onClick={() => {
+                      setActiveChallenge(i);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    {chal.title}
+                  </button>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       </div>

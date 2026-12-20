@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "monist-python"
+version = "0.1.0"
+description = "Python bindings (PyO3) for the Monist weak stratification and SMT-LIB v2 witness engine"
+requires-python = ">=3.9"
+
+[tool.maturin]
+module-name = "monist_python"
+features = ["pyo3/extension-module"]

@@ -30,3 +30,12 @@ Cargo.lock
 # Quarto
 /.quarto/
 **/*.quarto_ipynb
+
+# Python virtual environments
+venv/
+.venv/
+__pycache__/
+*.pyc
+crates/monist-wasm/pkg/
+tools/monist-console/dist/
+tools/monist-console/node_modules/

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import EvaluationWorker from './worker?worker';
 import { SyntaxToolkit } from './SyntaxToolkit';
 import './ReplConsole.css';
@@ -27,26 +27,26 @@ interface FormattedProofState {
 }
 
 const STARTER_PROOFS = [
-  { name: 'Modus Ponens', cmd: 'theorem ModusPonens ((P -> Q) /\\ P) -> Q' },
-  { name: 'Identity', cmd: 'theorem Identity P -> P' },
-  { name: 'De Morgan (LR)', cmd: 'theorem DeMorganLR ~(A \\/ B) -> (~A /\\ ~B)' },
-  { name: 'Quine Atom Flatness', cmd: 'theorem QuineAtom Omega in Omega' },
+  { name: 'Modus Ponens', cmd: 'theorem ModusPonens ((x in A -> x in B) /\\ x in A) -> x in B' },
+  { name: 'Identity', cmd: 'theorem Identity (x = y) -> (x = y)' },
+  { name: 'De Morgan (LR)', cmd: 'theorem DeMorganLR ~(x = y \\/ y = z) -> (~(x = y) /\\ ~(y = z))' },
+  { name: 'Universal Set (V ∈ V)', cmd: 'theorem UniversalBedrock V in V' },
+  { name: 'Quine Atom (SC)', cmd: 'theorem QuineAtom Omega in Omega' },
   { name: 'Russell Collision', cmd: 'theorem Russell {x | ~(x in x)} in {x | ~(x in x)}' },
-  { name: 'Subset Transitivity', cmd: 'theorem SubsetTrans ((A subset B) /\\ (B subset C)) -> (A subset C)' },
+  { name: 'Subset Transitivity', cmd: 'theorem SubsetTrans forall A B C z . ((z in A -> z in B) /\\ (z in B -> z in C)) -> (z in A -> z in C)' },
 ];
 
 const QUICK_TACTICS = [
-  'intro', 'split', 'apply', 'exact', 'destruct', 'stratify', 'refl', 'simp', 'rw', 'have', 'cut', 'elevate', 'sc_cut', 'qed'
+  'intro', 'split', 'apply', 'exact', 'destruct', 'stratify', 'refl', 'simp', 'rw', 'have', 'cut', 'elevate', 'sc_cut', 'collapse_loop', 'schonfinkel', 'qed'
 ];
 
 export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) {
-  const [history, setHistory] = useState<{ type: 'input' | 'output' | 'error', text: string }[]>([
+  const [history, setHistory] = useState<{ type: 'input' | 'output' | 'error'; text: string }[]>([
     { type: 'output', text: '=== Monist Interactive Theorem Prover (ITP) ===' },
     { type: 'output', text: 'Type "help" for syntax reference, or click a 1-Click Starter Proof above.' }
   ]);
   const [inputValue, setInputValue] = useState('');
   const [proofState, setProofState] = useState<FormattedProofState | null>(null);
-  const [activeGoalIndex, setActiveGoalIndex] = useState(0);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
   const endOfLogRef = useRef<HTMLDivElement>(null);
@@ -58,27 +58,29 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     }
   }, [history, proofState]);
 
-  useEffect(() => {
-    const handleMessage = (e: MessageEvent) => {
-      setIsEvaluating(false);
-      if (e.data.type === 'REPL_UPDATE') {
-        if (e.data.output_lines && e.data.output_lines.length > 0) {
-          const newLines = e.data.output_lines.map((line: string) => ({ type: 'output' as const, text: line }));
-          setHistory(prev => [...prev, ...newLines]);
-        }
-        if (e.data.error) {
-          setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
-        }
-        setProofState(e.data.state || null);
-        setActiveGoalIndex(0);
-      } else if (e.data.type === 'REPL_ERROR') {
+  const handleWorkerMessage = useCallback((e: MessageEvent) => {
+    setIsEvaluating(false);
+    if (e.data.type === 'REPL_UPDATE') {
+      if (e.data.output_lines && e.data.output_lines.length > 0) {
+        const newLines = e.data.output_lines.map((line: string) => ({ type: 'output' as const, text: line }));
+        setHistory(prev => [...prev, ...newLines]);
+      }
+      if (e.data.error) {
         setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
       }
-    };
+      setProofState(e.data.state || null);
+    } else if (e.data.type === 'REPL_ERROR') {
+      setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
+    }
+  }, []);
 
-    workerRef.current?.addEventListener('message', handleMessage);
-    return () => workerRef.current?.removeEventListener('message', handleMessage);
-  }, [workerRef]);
+  useEffect(() => {
+    const worker = workerRef.current;
+    worker?.addEventListener('message', handleWorkerMessage);
+    return () => {
+      worker?.removeEventListener('message', handleWorkerMessage);
+    };
+  }, [workerRef, handleWorkerMessage]);
 
   const executeCommandLine = (cmdStr: string) => {
     const trimmed = cmdStr.trim();
@@ -89,45 +91,52 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     }
 
     if (trimmed === 'help') {
-      setHistory(prev => [...prev, 
+      setHistory(prev => [
+        ...prev,
         { type: 'output', text: 'Logical Operators Syntax:' },
-        { type: 'output', text: '  -> | →                Implication' },
-        { type: 'output', text: '  <-> | ↔               IFF (If and only if)' },
-        { type: 'output', text: '  forall | ∀            Universal Quantifier' },
-        { type: 'output', text: '  exists | ∃            Existential Quantifier' },
-        { type: 'output', text: '  /\\ | & | ∧            Conjunction (AND)' },
-        { type: 'output', text: '  \\/ | ∨                Disjunction (OR)' },
-        { type: 'output', text: '  ~ | ¬                 Negation (NOT)' },
-        { type: 'output', text: '  e | in | ∈            Set Membership' },
-        { type: 'output', text: '  =                     Equality' },
-        { type: 'output', text: '  {x | P(x)}            Set Comprehension' },
+        { type: 'output', text: '  -> | →                  Implication' },
+        { type: 'output', text: '  <-> | ↔                 IFF (If and only if)' },
+        { type: 'output', text: '  forall | ∀              Universal Quantifier (. or ,)' },
+        { type: 'output', text: '  exists | ∃              Existential Quantifier (. or ,)' },
+        { type: 'output', text: '  /\\ | & | ∧              Conjunction (AND)' },
+        { type: 'output', text: '  \\/ | ∨                  Disjunction (OR)' },
+        { type: 'output', text: '  ~ | ¬                   Negation (NOT)' },
+        { type: 'output', text: '  e | in | ∈              Set Membership' },
+        { type: 'output', text: '  subset | ⊆              Set Inclusion' },
+        { type: 'output', text: '  = / <                   Equality / Strict Stratum Order' },
+        { type: 'output', text: '  {x | P} / {a, b}        Comprehension / Finite Set Literal' },
+        { type: 'output', text: '  QPair(p, x, y)          Quine Flat Ordered Pair (+ QProj1/QProj2)' },
         { type: 'output', text: '' },
         { type: 'output', text: 'Commands & Proof Management:' },
         { type: 'output', text: '  theorem <name> <formula>      Start a new proof' },
         { type: 'output', text: '  assume <name> <formula>       Add a named axiom' },
-        { type: 'output', text: '  deff <name>(<args>) := <form> Define a macro' },
+        { type: 'output', text: '  deff <name>(<args>) := <form> Define a verified stratifiable macro' },
         { type: 'output', text: '  show_goal                     Show the current goal state' },
-        { type: 'output', text: '  qed                           Finish and commit proof' },
+        { type: 'output', text: '  qed                           Complete and register verified proof' },
         { type: 'output', text: '  abort                         Abort current proof' },
-        { type: 'output', text: '  eval <formula>                Evaluate a formula' },
+        { type: 'output', text: '  eval / eval_strict <formula>  Evaluate formula (default SC / strict NF)' },
+        { type: 'output', text: '  check_strat <formula>         Certify weak stratification' },
         { type: 'output', text: '' },
-        { type: 'output', text: 'Deduction & Topological Tactics:' },
-        { type: 'output', text: '  intro [name]                  Introduce hypothesis' },
-        { type: 'output', text: '  exact <name>                  Close matching goal' },
-        { type: 'output', text: '  apply <name>                  Apply implication hypothesis' },
+        { type: 'output', text: 'Deduction & Topological Tactics (20):' },
+        { type: 'output', text: '  intro [name]                  Introduce implication premise or universal var' },
+        { type: 'output', text: '  exact <name>                  Close matching goal (alpha-eq)' },
+        { type: 'output', text: '  apply <name>                  Backward chaining on implication' },
         { type: 'output', text: '  split                         Split conjunction into subgoals' },
-        { type: 'output', text: '  left / right                  Disjunction left/right branch' },
-        { type: 'output', text: '  destruct <name> [n1] [n2]     Break down conjunction' },
-        { type: 'output', text: '  rw <name>                     Equality rewrite substitution' },
-        { type: 'output', text: '  simp                          DNF and push-negation simplify' },
-        { type: 'output', text: '  cut <formula>                 Introduce sub-goal cut' },
-        { type: 'output', text: '  have <name> <formula>         Prove sub-goal to context' },
-        { type: 'output', text: '  stratify                      Verify weak stratification' },
-        { type: 'output', text: '  refl                          Topological equivalence check' },
-        { type: 'output', text: '  elevate [name]                Apply T-functor shift (x ↦ x_ι)' },
-        { type: 'output', text: '  sc_cut <var>                  Strongly Cantorian bedrock cut' },
-        { type: 'output', text: '  collapse_loop                 Contract 0-weight SCC cycles' },
-        { type: 'output', text: '  defer                         Cycle active goal to end' },
+        { type: 'output', text: '  left / right                  Select disjunction branch' },
+        { type: 'output', text: '  destruct <name> [n1] [n2]     Deconstruct conjunction or disjunction' },
+        { type: 'output', text: '  rw | rewrite <name>           Equality rewrite substitution' },
+        { type: 'output', text: '  simp                          Normalize negations in target & context' },
+        { type: 'output', text: '  cut <formula>                 Topologically-gated cut (intercepts collisions)' },
+        { type: 'output', text: '  have <name> <formula>         Prove intermediate lemma to context' },
+        { type: 'output', text: '  focus_hyp <name>              Move hypothesis to top of context' },
+        { type: 'output', text: '  defer                         Rotate active goal to end of queue' },
+        { type: 'output', text: '  stratify                      Certify weak stratification (closes admissibility goals)' },
+        { type: 'output', text: '  refl                          Sound congruence closure on positive ctx equalities' },
+        { type: 'output', text: '  elevate [var]                 Apply T-functor shift (x ↦ x_iota)' },
+        { type: 'output', text: '  sc_cut <var>                  Register Strongly Cantorian constant into bedrock' },
+        { type: 'output', text: '  collapse_loop                 Soundly contract positive ctx equality SCCs' },
+        { type: 'output', text: '  schonfinkel                   Compile target to SKI combinator term' },
+        { type: 'output', text: '  step                          Geometric check on active target' },
       ]);
       return;
     }
@@ -141,28 +150,22 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     });
   };
 
+  const focusGoalAt = (idx: number) => {
+    setIsEvaluating(true);
+    workerRef.current?.postMessage({
+      id: Math.random().toString(),
+      type: 'REPL_FOCUS_GOAL',
+      index: idx,
+    });
+  };
+
   const cancelExecution = () => {
     if (workerRef.current) {
+      workerRef.current.removeEventListener('message', handleWorkerMessage);
       workerRef.current.terminate();
-      workerRef.current = new EvaluationWorker();
-      
-      const handleMessage = (e: MessageEvent) => {
-        setIsEvaluating(false);
-        if (e.data.type === 'REPL_UPDATE') {
-          if (e.data.output_lines && e.data.output_lines.length > 0) {
-            const newLines = e.data.output_lines.map((line: string) => ({ type: 'output' as const, text: line }));
-            setHistory(prev => [...prev, ...newLines]);
-          }
-          if (e.data.error) {
-            setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
-          }
-          setProofState(e.data.state || null);
-        } else if (e.data.type === 'REPL_ERROR') {
-          setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
-        }
-      };
-      workerRef.current.addEventListener('message', handleMessage);
-
+      const fresh = new EvaluationWorker();
+      fresh.addEventListener('message', handleWorkerMessage);
+      workerRef.current = fresh;
       setHistory(prev => [...prev, { type: 'error', text: '[Execution Cancelled by User]' }]);
       setIsEvaluating(false);
     }
@@ -179,7 +182,6 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
       { type: 'output', text: 'Session reset to default.' }
     ]);
     setProofState(null);
-    setActiveGoalIndex(0);
     setInputValue('');
   };
 
@@ -198,7 +200,7 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
       .replace(/exists/g, '∃')
       .replace(/<->/g, '↔')
       .replace(/->/g, '→')
-      .replace(/\\\/|\/\\/g, (match) => match === '/\\' ? '∧' : '∨')
+      .replace(/\\\/|\/\\/g, (match) => (match === '/\\' ? '∧' : '∨'))
       .replace(/~/g, '¬')
       .replace(/\s+in\s+/g, ' ∈ ')
       .replace(/\s+subset\s+/g, ' ⊆ ');
@@ -216,7 +218,7 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
   };
 
   const renderFormulaTokens = (formula: string) => {
-    const parts = formula.split(/([∀∃∧∨→↔¬∈⊆=()\[\]{}]+|\s+)/g);
+    const parts = formula.split(/([∀∃∧∨→↔¬∈⊆=()[\]{}]+|\s+)/g);
     return (
       <span>
         {parts.map((p, idx) => {
@@ -242,7 +244,6 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     <div className="repl-ide-grid">
       {/* Column 1: Terminal & Controls */}
       <div className="editor-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        
         {/* 1-Click Starter Proofs */}
         <div className="starter-bar">
           <span className="starter-title">Starter Proofs:</span>
@@ -272,10 +273,10 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
           {/* Top-Right Scroll Button */}
           <button
             type="button"
-            onClick={() => historyRef.current?.scrollBy({ top: -150, behavior: "smooth" })}
-            style={{ position: "absolute", top: "15px", right: "12px", background: "transparent", border: "1px solid #ccc", color: "#666", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", fontSize: "11px", borderRadius: "2px", zIndex: 10 }}
-            onMouseEnter={e => { e.currentTarget.style.background = "#000"; e.currentTarget.style.color = "#fff"; }}
-            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "#666"; }}
+            onClick={() => historyRef.current?.scrollBy({ top: -150, behavior: 'smooth' })}
+            style={{ position: 'absolute', top: '15px', right: '12px', background: 'transparent', border: '1px solid #ccc', color: '#666', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '11px', borderRadius: '2px', zIndex: 10 }}
+            onMouseEnter={e => { e.currentTarget.style.background = '#000'; e.currentTarget.style.color = '#fff'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#666'; }}
             title="Scroll Up"
           >
             ▲
@@ -284,10 +285,10 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
           {/* Bottom-Right Scroll Button */}
           <button
             type="button"
-            onClick={() => historyRef.current?.scrollBy({ top: 150, behavior: "smooth" })}
-            style={{ position: "absolute", bottom: "15px", right: "12px", background: "transparent", border: "1px solid #ccc", color: "#666", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", fontSize: "11px", borderRadius: "2px", zIndex: 10 }}
-            onMouseEnter={e => { e.currentTarget.style.background = "#000"; e.currentTarget.style.color = "#fff"; }}
-            onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "#666"; }}
+            onClick={() => historyRef.current?.scrollBy({ top: 150, behavior: 'smooth' })}
+            style={{ position: 'absolute', bottom: '15px', right: '12px', background: 'transparent', border: '1px solid #ccc', color: '#666', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '11px', borderRadius: '2px', zIndex: 10 }}
+            onMouseEnter={e => { e.currentTarget.style.background = '#000'; e.currentTarget.style.color = '#fff'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#666'; }}
             title="Scroll Down"
           >
             ▼
@@ -310,29 +311,29 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
           {/* Prompt Form */}
           <form onSubmit={onSubmit} className="repl-input-form">
             <span className="repl-prompt">ITP&gt;</span>
-            <input 
+            <input
               ref={inputRef}
-              type="text" 
-              className="repl-input-field" 
+              type="text"
+              className="repl-input-field"
               value={inputValue}
               onChange={handleInputChange}
-              placeholder="Enter tactic or command (e.g. intro H, apply H, qed)..."
+              placeholder="Enter tactic or command (e.g. intro H, sc_cut Omega, stratify, qed)..."
               disabled={isEvaluating}
             />
             {isEvaluating ? (
-              <button 
-                type="button" 
-                onClick={cancelExecution} 
-                className="btn-primary rounded-0" 
+              <button
+                type="button"
+                onClick={cancelExecution}
+                className="btn-primary rounded-0"
                 style={{ padding: '0.4rem 0.8rem', backgroundColor: '#dc3545', borderColor: '#dc3545', color: 'white', minWidth: '70px' }}
               >
                 Cancel
               </button>
             ) : (
-              <button 
-                type="button" 
-                onClick={resetSession} 
-                className="btn-secondary rounded-0" 
+              <button
+                type="button"
+                onClick={resetSession}
+                className="btn-secondary rounded-0"
                 style={{ padding: '0.4rem 0.8rem', backgroundColor: '#f0f0f0', borderColor: '#ccc', color: '#333', minWidth: '70px' }}
                 title="Reset proof state and session back to default"
               >
@@ -348,7 +349,6 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
       {/* Column 2: Advanced Proof State Infoview */}
       <div className="proof-sidebar">
         <div className="repl-sidebar panel-card" style={{ flex: 1, overflowY: 'auto' }}>
-          
           {/* Infoview Header */}
           <div className="infoview-header">
             <h3>Active Proof State</h3>
@@ -374,10 +374,10 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
                       <button
                         key={idx}
                         type="button"
-                        className={`goal-tab ${idx === activeGoalIndex ? 'active' : ''}`}
+                        className={`goal-tab ${idx === 0 ? 'active' : ''}`}
                         onClick={() => {
                           if (idx > 0) {
-                            runQuickAction('defer');
+                            focusGoalAt(idx);
                           }
                         }}
                       >
@@ -454,4 +454,3 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     </div>
   );
 }
-

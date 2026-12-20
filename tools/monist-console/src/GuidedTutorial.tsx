@@ -4,43 +4,41 @@ export interface TutorialStep {
   title: string;
   description: React.ReactNode;
   expectedCommand?: RegExp;
-  expectedStatsCondition?: (stats: any) => boolean;
+  expectedStatsCondition?: (stats: { isStratified?: boolean; mcm?: number } | null) => boolean;
   onSuccessMessage: string;
 }
 
 export const TUTORIAL_QUINE_ATOM: TutorialStep[] = [
   {
-    title: "1. The Concept of a Quine Atom",
+    title: "1. Universal Set SC Bedrock (V ∈ V)",
     description: (
       <>
-        <p>In standard ZFC set theory, the Axiom of Foundation forbids a set from containing itself. But in Quine's New Foundations (NF), self-referential sets can exist if they can be stratified!</p>
-        <p>A <strong>Quine Atom</strong> is a set that contains only itself: <code>Ω = {"{Ω}"}</code>. Paste the following into the editor and click <strong>Evaluate</strong>:</p>
-        <pre><code>Omega = {"{Omega}"}</code></pre>
+        <p>In standard ZFC set theory, Foundation forbids any self-membership. In Quine&apos;s New Foundations (NF), the Universal Set <code>V</code> satisfies <code>V ∈ V</code> when declared in the Strongly Cantorian bedrock outside comprehensions.</p>
+        <p>Evaluate <code>V in V</code> with <strong>SC-Bedrock</strong> enabled:</p>
+        <pre><code>V in V</code></pre>
       </>
     ),
-    expectedCommand: /^Omega\s*=\s*\{Omega\}$/,
-    expectedStatsCondition: (stats) => stats?.isStratified === true && stats?.graphType === 'basic_loop',
-    onSuccessMessage: "Perfect! The engine resolved the self-reference. In a graph topology, a Quine Atom is just a 0-weight loop on a single node."
+    expectedCommand: /^V\s+(in|e|∈)\s+V$/,
+    expectedStatsCondition: (stats) => stats?.isStratified === true,
+    onSuccessMessage: "Stratified! Notice how turning SC-Bedrock OFF switches to strict pure Quine NF where V ∈ V triggers an Extensionality Collision."
   },
   {
-    title: "2. Breaking Stratification",
+    title: "2. Breaking Stratification (Russell's Paradox)",
     description: (
       <>
-        <p>Now let's try something that violates stratification. In NF, you cannot form a set of all sets that do not contain themselves (Russell's Paradox).</p>
-        <p>Evaluate:</p>
+        <p>Inside comprehensions, self-membership is ALWAYS strictly rejected — even for declared constants. Evaluate Russell&apos;s comprehension:</p>
         <pre><code>{"{x | ~(x ∈ x)} ∈ {x | ~(x ∈ x)}"}</code></pre>
-        <p><em>(Hint: You can use the ∈ symbol from the Syntax Toolkit!)</em></p>
       </>
     ),
-    expectedCommand: /\{.*\|\s*~\(.*\s*∈\s*.*\)\}\s*∈\s*\{.*\|\s*~\(.*\s*∈\s*.*\)\}/,
-    expectedStatsCondition: (stats) => stats?.isStratified === false && stats?.mcm < 0,
-    onSuccessMessage: "Great job! The engine immediately detected a negative-weight cycle (MCM < 0), meaning it's mathematically impossible to stratify."
+    expectedCommand: /\{.*\|\s*[~¬]\(.*\s*(∈|in|e)\s*.*\)\}/,
+    expectedStatsCondition: (stats) => stats?.isStratified === false && (stats?.mcm ?? 0) < 0,
+    onSuccessMessage: "Great job! The engine immediately detected a negative-weight cycle (MCM < 0) and highlighted the contradiction in the live graph."
   },
   {
     title: "3. Wrapping Up",
     description: (
       <>
-        <p>You've successfully seen how Monist models both stable self-reference and unstable paradoxes natively on a graph!</p>
+        <p>You&apos;ve seen how Monist certifies stratified formulas with a witness and isolates Extensionality Collisions with a minimal negative cycle!</p>
       </>
     ),
     onSuccessMessage: ""
@@ -52,62 +50,59 @@ export const TUTORIAL_ITP_BASICS: TutorialStep[] = [
     title: "1. Getting Help",
     description: (
       <>
-        <p>Welcome to the Interactive Theorem Prover! This tutorial will walk you through the basics of proving theorems using tactics.</p>
-        <p>Start by typing <code>help</code> to see the available commands:</p>
+        <p>Welcome to the Interactive Theorem Prover! This tutorial walks you through proving a theorem with natural deduction tactics.</p>
+        <p>Start by typing <code>help</code> to see all 20 tactics and operators:</p>
         <pre><code>help</code></pre>
       </>
     ),
     expectedCommand: /^help$/,
-    onSuccessMessage: "You can see all available tactics and formula syntax. Let's use them!"
+    onSuccessMessage: "You can see all available tactics and NF syntax. Let's start a proof!"
   },
   {
     title: "2. Starting a Proof",
     description: (
       <>
-        <p>To prove a theorem, use the <code>theorem</code> command followed by a name and a formula.</p>
-        <p>Let's prove a simple identity — that P implies P. Type:</p>
-        <pre><code>theorem id P -&gt; P</code></pre>
+        <p>To prove a theorem, use <code>theorem &lt;name&gt; &lt;formula&gt;</code> with valid NF atomic formulas (such as <code>x = y</code> or <code>x in A</code>).</p>
+        <p>Type:</p>
+        <pre><code>theorem id (x = y) -&gt; (x = y)</code></pre>
       </>
     ),
     expectedCommand: /^theorem\s+\w+\s+/,
-    onSuccessMessage: "A proof goal has been created. Look at the Active Proof State panel on the right — it shows your current goal."
+    onSuccessMessage: "A proof goal has been created. Look at the Active Proof State panel on the right — it displays your active target and live stratification status."
   },
   {
     title: "3. Introducing a Hypothesis",
     description: (
       <>
-        <p>The goal is <code>P → P</code>. To prove an implication, we introduce the antecedent as a hypothesis using <code>intro</code>.</p>
-        <p>Type:</p>
+        <p>To prove an implication, move the antecedent into your context with <code>intro</code>:</p>
         <pre><code>intro h</code></pre>
-        <p>This moves <code>P</code> from the goal into the context as hypothesis <code>h</code>.</p>
       </>
     ),
     expectedCommand: /^intro\s+/,
-    onSuccessMessage: "Now you have hypothesis h in your context, and the remaining goal is just P."
+    onSuccessMessage: "Now hypothesis h : x = y is in your context, and the target is x = y."
   },
   {
-    title: "4. Closing the Goal",
+    title: "4. Closing the Goal & Committing",
     description: (
       <>
-        <p>The goal is now just <code>P</code>, and we have <code>h : P</code> in our context. We can close this goal exactly with our hypothesis.</p>
-        <p>Type:</p>
+        <p>Close the goal with <code>exact h</code>, then register the verified theorem with <code>qed</code>:</p>
         <pre><code>exact h</code></pre>
       </>
     ),
     expectedCommand: /^exact\s+/,
-    onSuccessMessage: "Proof complete! You've proven your first theorem using the ITP."
+    onSuccessMessage: "Goal closed! Type qed to register the theorem into your session."
   },
   {
     title: "5. What's Next",
     description: (
       <>
-        <p>Congratulations! You've completed your first interactive proof. Here's a summary of what you learned:</p>
+        <p>Congratulations! You completed your first interactive proof. Summary:</p>
         <ul>
           <li><code>theorem name formula</code> — start a new proof</li>
-          <li><code>intro name</code> — introduce a hypothesis</li>
-          <li><code>exact name</code> — close a goal with a hypothesis</li>
+          <li><code>intro name</code> — introduce an implication premise or universal variable</li>
+          <li><code>exact name</code> — close a goal matching a hypothesis</li>
+          <li><code>qed</code> — verify 0 remaining goals and register the theorem</li>
         </ul>
-        <p>Try other tactics like <code>apply</code>, <code>split</code>, <code>left</code>, <code>right</code>, and <code>destruct</code> on your own!</p>
       </>
     ),
     onSuccessMessage: ""
@@ -116,7 +111,7 @@ export const TUTORIAL_ITP_BASICS: TutorialStep[] = [
 
 interface GuidedTutorialBoxProps {
   lastCommand: string;
-  lastStats: any;
+  lastStats: { isStratified?: boolean; mcm?: number } | null;
   tutorial: TutorialStep[];
 }
 
@@ -131,16 +126,14 @@ export const GuidedTutorialBox: React.FC<GuidedTutorialBoxProps> = ({ lastComman
 
   useEffect(() => {
     if (stepCompleted || currentStep >= tutorial.length) return;
-    
+
     const step = tutorial[currentStep];
     let isComplete = false;
-    
-    // Auto-complete if there are no conditions
+
     if (!step.expectedCommand && !step.expectedStatsCondition) {
       isComplete = true;
     }
-    
-    // Both conditions must pass when both are specified
+
     if (step.expectedCommand && step.expectedStatsCondition) {
       if (step.expectedCommand.test(lastCommand) && step.expectedStatsCondition(lastStats)) {
         isComplete = true;
@@ -150,7 +143,7 @@ export const GuidedTutorialBox: React.FC<GuidedTutorialBoxProps> = ({ lastComman
     } else if (step.expectedStatsCondition && step.expectedStatsCondition(lastStats)) {
       isComplete = true;
     }
-    
+
     if (isComplete) {
       setStepCompleted(true);
     }
@@ -160,7 +153,7 @@ export const GuidedTutorialBox: React.FC<GuidedTutorialBoxProps> = ({ lastComman
     setCurrentStep(prev => prev + 1);
     setStepCompleted(false);
   };
-  
+
   if (currentStep >= tutorial.length) {
     return (
       <div className="active-challenge-box" style={{ marginTop: '20px', border: '1px solid var(--mono-black)', background: 'var(--mono-white)', width: '100%', boxSizing: 'border-box' }}>
@@ -179,7 +172,7 @@ export const GuidedTutorialBox: React.FC<GuidedTutorialBoxProps> = ({ lastComman
       <div style={{ padding: '10px 0' }}>
         {step.description}
       </div>
-      
+
       {stepCompleted ? (
         <div style={{ marginTop: '15px', padding: '15px', background: 'rgba(46, 125, 50, 0.1)', border: '1px solid var(--mono-green)' }}>
           <strong style={{ color: 'var(--mono-green)' }}>Success!</strong> {step.onSuccessMessage}
@@ -189,7 +182,7 @@ export const GuidedTutorialBox: React.FC<GuidedTutorialBoxProps> = ({ lastComman
         </div>
       ) : (
         <div style={{ marginTop: '15px', padding: '10px', fontStyle: 'italic', color: '#666', borderLeft: '3px solid var(--mono-black)' }}>
-          Awaiting input... Evaluate the required formula to continue.
+          Awaiting input... Evaluate the required command to continue.
         </div>
       )}
     </div>
@@ -201,8 +194,8 @@ export const TUTORIAL_ITP_SUBSET_TRANS: TutorialStep[] = [
     title: "1. Transitivity of Subset",
     description: (
       <>
-        <p>This theorem tests the fundamental natural deduction pipeline, handling nested universal quantifiers, implications, and backward reasoning.</p>
-        <p>Let's start by stating the theorem. Type:</p>
+        <p>This theorem exercises nested universal quantifiers, conjunction destructuring, and backward reasoning via <code>apply</code>.</p>
+        <p>Type:</p>
         <pre><code>theorem Subset_Trans forall A B C z. (((z e A -&gt; z e B) /\ (z e B -&gt; z e C)) -&gt; (z e A -&gt; z e C))</code></pre>
       </>
     ),
@@ -213,8 +206,8 @@ export const TUTORIAL_ITP_SUBSET_TRANS: TutorialStep[] = [
     title: "2. Introducing Variables and Premises",
     description: (
       <>
-        <p>Use the <code>intro</code> tactic to strip the universal quantifiers and the implication premise into your context.</p>
-        <p>Type <code>intro A</code>, <code>intro B</code>, <code>intro C</code>, <code>intro z</code>, and finally to bring the main premise into context, type:</p>
+        <p>Use <code>intro</code> to strip universal quantifiers and the implication premise into your context.</p>
+        <p>Run <code>intro A</code>, <code>intro B</code>, <code>intro C</code>, <code>intro z</code>, then:</p>
         <pre><code>intro H</code></pre>
       </>
     ),
@@ -225,8 +218,7 @@ export const TUTORIAL_ITP_SUBSET_TRANS: TutorialStep[] = [
     title: "3. Destructing the Conjunction",
     description: (
       <>
-        <p>Our hypothesis <code>H</code> is a conjunction of two implications. We need to break it apart.</p>
-        <p>Type:</p>
+        <p>Split hypothesis <code>H</code> into <code>H1</code> and <code>H2</code>:</p>
         <pre><code>destruct H H1 H2</code></pre>
       </>
     ),
@@ -237,36 +229,34 @@ export const TUTORIAL_ITP_SUBSET_TRANS: TutorialStep[] = [
     title: "4. Preparing the Final Goal",
     description: (
       <>
-        <p>Our goal is now <code>z e A -&gt; z e C</code>. Introduce the final hypothesis.</p>
-        <p>Type:</p>
+        <p>Introduce the hypothesis <code>z e A</code>:</p>
         <pre><code>intro Hz</code></pre>
       </>
     ),
     expectedCommand: /^intro\s+Hz$/,
-    onSuccessMessage: "Goal is now z e C."
+    onSuccessMessage: "Goal is now z ∈ C."
   },
   {
     title: "5. Backward Reasoning",
     description: (
       <>
-        <p>Now we use <code>apply</code> to reason backwards. <code>H2</code> says <code>z e B -&gt; z e C</code>. By applying it, our goal becomes proving <code>z e B</code>.</p>
+        <p>Apply <code>H2</code> to reduce the goal to <code>z ∈ B</code>:</p>
         <pre><code>apply H2</code></pre>
       </>
     ),
     expectedCommand: /^apply\s+H2$/,
-    onSuccessMessage: "Goal is now z e B."
+    onSuccessMessage: "Goal is now z ∈ B."
   },
   {
     title: "6. Closing the Proof",
     description: (
       <>
-        <p>Apply <code>H1</code> to change the goal to <code>z e A</code>, and then close it exactly with <code>Hz</code>.</p>
-        <pre><code>apply H1</code></pre>
-        <p>Then type: <code>exact Hz</code>.</p>
+        <p>Run <code>apply H1</code>, then close with <code>exact Hz</code> (and commit with <code>qed</code>):</p>
+        <pre><code>exact Hz</code></pre>
       </>
     ),
     expectedCommand: /^exact\s+Hz$/,
-    onSuccessMessage: "Proof complete! You have proven the transitivity of the subset relation."
+    onSuccessMessage: "Proof complete! Type qed to register Subset_Trans."
   }
 ];
 
@@ -275,7 +265,7 @@ export const TUTORIAL_ITP_DISTRIBUTIVITY: TutorialStep[] = [
     title: "1. Distributivity of Intersection Over Union",
     description: (
       <>
-        <p>This benchmark tests Disjunctive Normal Form (DNF) reduction and branching tactics.</p>
+        <p>This benchmark exercises branching proofs over disjunctions.</p>
         <p>Type:</p>
         <pre><code>theorem Distributivity_LR forall x A B C. ((x e A /\ (x e B \/ x e C)) -&gt; ((x e A /\ x e B) \/ (x e A /\ x e C)))</code></pre>
       </>
@@ -287,8 +277,7 @@ export const TUTORIAL_ITP_DISTRIBUTIVITY: TutorialStep[] = [
     title: "2. Destructing Nested Hypotheses",
     description: (
       <>
-        <p>After introducing variables (<code>intro x</code>, <code>intro A</code>, <code>intro B</code>, <code>intro C</code>) and the premise (<code>intro H</code>), destruct the premise to isolate <code>x e A</code> and the disjunction.</p>
-        <p>Introduce everything, then type:</p>
+        <p>Run <code>intro x</code>, <code>intro A</code>, <code>intro B</code>, <code>intro C</code>, <code>intro H</code>, then destruct <code>H</code>:</p>
         <pre><code>destruct H HA HBC</code></pre>
       </>
     ),
@@ -299,21 +288,19 @@ export const TUTORIAL_ITP_DISTRIBUTIVITY: TutorialStep[] = [
     title: "3. Branching the Proof State",
     description: (
       <>
-        <p>A <code>destruct</code> on a disjunction splits the proof state into two distinct sub-goals.</p>
-        <p>Type:</p>
+        <p>Destructing disjunction <code>HBC</code> splits the proof state into two subgoals:</p>
         <pre><code>destruct HBC HB HC</code></pre>
       </>
     ),
     expectedCommand: /^destruct\s+HBC\s+HB\s+HC$/,
-    onSuccessMessage: "The proof state has branched!"
+    onSuccessMessage: "The proof state has branched into two goals!"
   },
   {
     title: "4. Solving the Left Branch",
     description: (
       <>
-        <p>Use the <code>left</code> tactic to choose the left side of the OR goal. Then use <code>split</code> to break the AND goal into two.</p>
-        <pre><code>left</code></pre>
-        <p>Then <code>split</code>, and close the goals with <code>exact HA</code> and <code>exact HB</code>.</p>
+        <p>Run <code>left</code>, then <code>split</code>, then <code>exact HA</code> and <code>exact HB</code>:</p>
+        <pre><code>exact HB</code></pre>
       </>
     ),
     expectedCommand: /^exact\s+HB$/,
@@ -323,12 +310,12 @@ export const TUTORIAL_ITP_DISTRIBUTIVITY: TutorialStep[] = [
     title: "5. Solving the Right Branch",
     description: (
       <>
-        <p>Now solve the second branch. Choose <code>right</code>, <code>split</code>, and close with <code>exact HA</code> and <code>exact HC</code>.</p>
+        <p>Now run <code>right</code>, <code>split</code>, <code>exact HA</code>, and <code>exact HC</code> (then <code>qed</code>):</p>
         <pre><code>exact HC</code></pre>
       </>
     ),
     expectedCommand: /^exact\s+HC$/,
-    onSuccessMessage: "Proof complete! You successfully navigated a branched proof state."
+    onSuccessMessage: "Proof complete! Type qed to register Distributivity_LR."
   }
 ];
 
@@ -337,7 +324,7 @@ export const TUTORIAL_ITP_STRATEGIC_CUT: TutorialStep[] = [
     title: "1. The Strategic Cut",
     description: (
       <>
-        <p>The <code>cut</code> tactic injects new geometry dynamically into the graph. Let's bound a union.</p>
+        <p>The topologically-gated <code>cut</code> tactic checks stratification before introducing a lemma named <code>Cut</code> (rejecting unstratified formulas like <code>x in x</code> with an Extensionality Collision).</p>
         <p>Type:</p>
         <pre><code>theorem Union_Addition forall x A B. (x e A -&gt; (x e A \/ x e B))</code></pre>
       </>
@@ -346,26 +333,36 @@ export const TUTORIAL_ITP_STRATEGIC_CUT: TutorialStep[] = [
     onSuccessMessage: "Theorem created."
   },
   {
-    title: "2. Injecting the Topology",
+    title: "2. Injecting a Verified Cut Formula",
     description: (
       <>
-        <p>Introduce the variables and premise (<code>intro x</code>, <code>intro A</code>, <code>intro B</code>, <code>intro H</code>). Then, inject an intermediate topological bound using <code>cut</code>.</p>
-        <p>Type:</p>
+        <p>Run <code>intro x</code>, <code>intro A</code>, <code>intro B</code>, <code>intro H</code>, then inject the cut formula:</p>
         <pre><code>cut (x e A \/ x e B)</code></pre>
       </>
     ),
     expectedCommand: /^cut\s+/,
-    onSuccessMessage: "Cut successfully processed without a +1 type shift violation!"
+    onSuccessMessage: "Cut certified! Goal 1 now has hypothesis Cut : (x ∈ A ∨ x ∈ B), and Goal 2 asks you to prove the cut formula."
   },
   {
-    title: "3. Closing the Goals",
+    title: "3. Using the Cut Hypothesis",
     description: (
       <>
-        <p>The tactic splits the proof. Solve the first branch with <code>left</code> and <code>exact H</code>, then the cut formula is added to your hypotheses to easily close the remaining goal.</p>
-        <p>Once you finish the last <code>exact H</code>, the proof will be complete.</p>
+        <p>Close Goal 1 directly with hypothesis <code>Cut</code>:</p>
+        <pre><code>exact Cut</code></pre>
+      </>
+    ),
+    expectedCommand: /^exact\s+Cut$/,
+    onSuccessMessage: "Goal 1 closed! Now prove the cut subgoal."
+  },
+  {
+    title: "4. Proving the Cut Subgoal",
+    description: (
+      <>
+        <p>Select the left disjunct with <code>left</code>, then close with <code>exact H</code> (and commit with <code>qed</code>):</p>
+        <pre><code>exact H</code></pre>
       </>
     ),
     expectedCommand: /^exact\s+H$/,
-    onSuccessMessage: "Proof complete! You verified the engine safely integrated the cut geometry."
+    onSuccessMessage: "Proof complete! Type qed to register Union_Addition."
   }
 ];

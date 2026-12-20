@@ -1,10 +1,11 @@
-use wasm_bindgen::prelude::*;
-use monist_parser::parser::Parser;
-use monist_core::ast::FormulaArena;
-use monist_core::graph::GraphArena;
-use monist_core::eval::ExecutionLimits;
-use monist_core::smt::export_smt_lib;
+use monist_core::ast::{Formula, FormulaArena, Var};
 use monist_core::budget::ResourceBudget;
+use monist_core::eval::ExecutionLimits;
+use monist_core::graph::{EvalConfig, GraphArena};
+use monist_core::smt::export_smt_lib;
+use monist_parser::parser::Parser;
+use std::collections::HashSet;
+use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn init_panic_hook() {
@@ -27,18 +28,90 @@ impl EvaluationResult {
     }
 }
 
-#[wasm_bindgen]
-pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct GraphNodeDto {
+    pub id: usize,
+    pub label: String,
+    pub scope: usize,
+    pub depth: Option<i32>,
+    pub scc: usize,
+    pub in_cycle: bool,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct GraphEdgeDto {
+    pub id: String,
+    pub source: usize,
+    pub target: usize,
+    pub weight: i32,
+    pub in_comp: bool,
+    pub in_cycle: bool,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct DetailedEvaluationResult {
+    pub is_stratified: bool,
+    pub max_k_iterations: usize,
+    pub mcm: f64,
+    pub is_nfp: bool,
+    pub is_nfi: bool,
+    pub smt_witness: String,
+    pub sc_actions: Vec<String>,
+    pub collision_trace: Option<String>,
+    pub nodes: Vec<GraphNodeDto>,
+    pub edges: Vec<GraphEdgeDto>,
+}
+
+fn format_scoped_var_label(v: &Var, scope: usize) -> String {
+    let base = match v {
+        Var::Free(s) => s.clone(),
+        Var::Bound(idx) => format!("b{}", idx),
+    };
+    if scope == 0 {
+        base
+    } else {
+        format!("{}@{}", base, scope)
+    }
+}
+
+fn build_eval_config(enable_sc_bedrock: bool, sc_constants_csv: &str) -> EvalConfig {
+    if !enable_sc_bedrock {
+        return EvalConfig::strict();
+    }
+    let parsed: Vec<String> = sc_constants_csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parsed.is_empty() {
+        EvalConfig::default()
+    } else {
+        EvalConfig::with_sc_constants(parsed)
+    }
+}
+
+fn run_detailed_evaluation(
+    input: &str,
+    cfg: &EvalConfig,
+    trace_topology: bool,
+) -> Result<DetailedEvaluationResult, String> {
     let budget = ResourceBudget::default();
-    let cfg = monist_core::graph::EvalConfig::default();
     let mut arena = FormulaArena::new();
     let mut parser = Parser::new(input, &mut arena, budget);
-    let formula_idx = parser
-        .parse_formula()
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let formula_idx = parser.parse_formula().map_err(|e| e.to_string())?;
 
-    let mut graph = GraphArena::from_formula(&arena, formula_idx, &cfg, &budget)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let mut graph = GraphArena::from_formula(&arena, formula_idx, cfg, &budget)
+        .map_err(|e| e.to_string())?;
+
+    let sccs = graph.tarjan_scc();
+    let mut node_scc = vec![0usize; graph.vars.len()];
+    for (scc_id, comp) in sccs.iter().enumerate() {
+        for &node_idx in comp {
+            if node_idx < node_scc.len() {
+                node_scc[node_idx] = scc_id;
+            }
+        }
+    }
 
     let eval_res = graph.evaluate_topology();
     let is_stratified = eval_res.is_ok();
@@ -48,12 +121,12 @@ pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
         None => (0, if is_stratified { 0.0 } else { -1.0 }),
     };
 
-    let (collision_trace, sc_actions, success_depths) = match &eval_res {
-        Ok((depths, actions, _, _)) => (None, actions.clone(), Some(depths.clone())),
-        Err(trace) => (Some(trace.clone()), Vec::new(), None),
+    let (collision_trace, sc_actions, success_depths, is_nfp, is_nfi) = match &eval_res {
+        Ok((depths, actions, nfp, nfi)) => (None, actions.clone(), Some(depths.clone()), *nfp, *nfi),
+        Err(trace) => (Some(trace.clone()), graph.sc_actions.clone(), None, false, false),
     };
 
-    let smt_witness = export_smt_lib(
+    let mut smt_witness = export_smt_lib(
         &graph,
         input,
         collision_trace.as_deref(),
@@ -61,12 +134,123 @@ pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
         success_depths.as_deref(),
     );
 
-    Ok(EvaluationResult {
+    if trace_topology {
+        let mut trace_lines = Vec::new();
+        trace_lines.push(format!(
+            "; [TARJAN/KARP TRACE] Nodes: {}, Edges: {}, 0-Weight SCCs: {}, MCM: {:.4}, Max-K: {}",
+            graph.vars.len(),
+            graph.edges.len(),
+            sccs.len(),
+            mcm,
+            max_k_iterations
+        ));
+        trace_lines.push(format!(
+            "; [SUBSYSTEMS] NFP: {}, NFI: {}, SC-Bedrock: {} ({:?})",
+            is_nfp, is_nfi, cfg.enable_sc_bedrock, cfg.sc_constants
+        ));
+        for action in &sc_actions {
+            trace_lines.push(format!("; [SC-ACTION] {}", action));
+        }
+        if let Some(depths) = &success_depths {
+            let assignments: Vec<String> = graph
+                .vars
+                .iter()
+                .enumerate()
+                .map(|(i, sv)| format!("{}={}", format_scoped_var_label(&sv.0, sv.1), depths[i]))
+                .collect();
+            trace_lines.push(format!("; [STRATA] {}", assignments.join(", ")));
+        }
+        if !graph.last_cycle_edges.is_empty() {
+            let cyc: Vec<String> = graph
+                .last_cycle_edges
+                .iter()
+                .map(|(u, v, w)| {
+                    format!(
+                        "{} -> {} ({})",
+                        format_scoped_var_label(&graph.vars[*u].0, graph.vars[*u].1),
+                        format_scoped_var_label(&graph.vars[*v].0, graph.vars[*v].1),
+                        w
+                    )
+                })
+                .collect();
+            trace_lines.push(format!("; [NEGATIVE-CYCLE] {}", cyc.join(" -> ")));
+        }
+        smt_witness = format!("{}\n\n{}", trace_lines.join("\n"), smt_witness);
+    }
+
+    let cycle_edge_set: HashSet<(usize, usize, i32)> = graph.last_cycle_edges.iter().copied().collect();
+    let mut cycle_node_set: HashSet<usize> = HashSet::new();
+    for &(u, v, _) in &graph.last_cycle_edges {
+        cycle_node_set.insert(u);
+        cycle_node_set.insert(v);
+    }
+
+    let nodes: Vec<GraphNodeDto> = graph
+        .vars
+        .iter()
+        .enumerate()
+        .map(|(id, sv)| GraphNodeDto {
+            id,
+            label: format_scoped_var_label(&sv.0, sv.1),
+            scope: sv.1,
+            depth: success_depths.as_ref().and_then(|d| d.get(id).copied()),
+            scc: node_scc[id],
+            in_cycle: cycle_node_set.contains(&id),
+        })
+        .collect();
+
+    let edges: Vec<GraphEdgeDto> = graph
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(idx, &(u, v, w, in_comp))| GraphEdgeDto {
+            id: format!("e-{}-{}-{}-{}", idx, u, v, w),
+            source: u,
+            target: v,
+            weight: w,
+            in_comp,
+            in_cycle: cycle_edge_set.contains(&(u, v, w)),
+        })
+        .collect();
+
+    Ok(DetailedEvaluationResult {
         is_stratified,
         max_k_iterations,
         mcm,
+        is_nfp,
+        is_nfi,
         smt_witness,
+        sc_actions,
+        collision_trace,
+        nodes,
+        edges,
     })
+}
+
+#[wasm_bindgen]
+pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
+    let cfg = EvalConfig::default();
+    let res = run_detailed_evaluation(input, &cfg, false)
+        .map_err(|e| JsValue::from_str(&e))?;
+    Ok(EvaluationResult {
+        is_stratified: res.is_stratified,
+        max_k_iterations: res.max_k_iterations,
+        mcm: res.mcm,
+        smt_witness: res.smt_witness,
+    })
+}
+
+#[wasm_bindgen]
+pub fn evaluate_formula_with_options(
+    input: &str,
+    enable_sc_bedrock: bool,
+    trace_topology: bool,
+    sc_constants_csv: &str,
+) -> Result<JsValue, JsValue> {
+    let cfg = build_eval_config(enable_sc_bedrock, sc_constants_csv);
+    let res = run_detailed_evaluation(input, &cfg, trace_topology)
+        .map_err(|e| JsValue::from_str(&e))?;
+    serde_wasm_bindgen::to_value(&res).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -104,23 +288,31 @@ pub struct ReplWasmSession {
 }
 
 impl ReplWasmSession {
+    /// Computes stratification of the active goal holistically (`ctx ∧ target`)
+    /// honoring `self.inner.eval_config` (including default `V` and any `sc_cut` constants).
     fn compute_goal_stratification(&self, goal: &monist_seq::itp::Goal) -> (bool, f64) {
         let budget = ResourceBudget::default();
-        let mut edge_count = 0;
-        let mut constraints = Vec::new();
+        let mut temp_arena = self.inner.arena.clone();
+        let mut full_idx = goal.target;
         for (_, hyp_idx) in &goal.ctx {
-            constraints.extend(monist_core::graph::extract_constraints_aux(
-                &self.inner.arena, *hyp_idx, 0, false, &budget, &mut edge_count
-            ));
+            full_idx = temp_arena.add(Formula::Conj(*hyp_idx, full_idx));
         }
-        constraints.extend(monist_core::graph::extract_constraints_aux(
-            &self.inner.arena, goal.target, 0, false, &budget, &mut edge_count
-        ));
-        let graph = GraphArena::from_constraints(&constraints);
+
+        let mut graph = match GraphArena::from_formula(
+            &temp_arena,
+            full_idx,
+            &self.inner.eval_config,
+            &budget,
+        ) {
+            Ok(g) => g,
+            Err(_) => return (false, -1.0),
+        };
+
+        let eval_ok = graph.evaluate_topology().is_ok();
         if let Some(limits) = ExecutionLimits::compute_for_graph(&graph) {
-            (limits.mcm >= 0.0, limits.mcm)
+            (eval_ok, limits.mcm)
         } else {
-            (false, -1.0)
+            (eval_ok, if eval_ok { 0.0 } else { -1.0 })
         }
     }
 
@@ -132,21 +324,27 @@ impl ReplWasmSession {
             (true, 0.0)
         };
 
-        let goals = state.goals.iter().map(|g| {
-            let ctx = g.ctx.iter().map(|(name, idx)| {
-                FormattedHypothesis {
-                    name: name.clone(),
-                    formula: self.inner.format_formula(*idx),
-                    raw_node: *idx,
+        let goals = state
+            .goals
+            .iter()
+            .map(|g| {
+                let ctx = g
+                    .ctx
+                    .iter()
+                    .map(|(name, idx)| FormattedHypothesis {
+                        name: name.clone(),
+                        formula: self.inner.format_formula(*idx),
+                        raw_node: *idx,
+                    })
+                    .collect();
+                let target = self.inner.format_formula(g.target);
+                FormattedGoal {
+                    ctx,
+                    target,
+                    raw_target_node: g.target,
                 }
-            }).collect();
-            let target = self.inner.format_formula(g.target);
-            FormattedGoal {
-                ctx,
-                target,
-                raw_target_node: g.target,
-            }
-        }).collect();
+            })
+            .collect();
 
         Some(FormattedProofState {
             goals,
@@ -165,6 +363,26 @@ impl ReplWasmSession {
         }
     }
 
+    pub fn focus_goal(&mut self, idx: usize) -> Result<JsValue, JsValue> {
+        let mut output_lines = Vec::new();
+        let mut error_msg = None;
+        let mut success = true;
+        match self.inner.focus_goal(idx) {
+            Ok(()) => output_lines.push(format!("Focused goal {}.", idx + 1)),
+            Err(e) => {
+                error_msg = Some(e);
+                success = false;
+            }
+        }
+        let resp = ReplResponse {
+            success,
+            output_lines,
+            state: self.get_formatted_state(),
+            error: error_msg,
+        };
+        serde_wasm_bindgen::to_value(&resp).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     pub fn process_repl_line(&mut self, input: &str) -> Result<JsValue, JsValue> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -174,7 +392,8 @@ impl ReplWasmSession {
                 state: self.get_formatted_state(),
                 error: None,
             };
-            return serde_wasm_bindgen::to_value(&resp).map_err(|e| JsValue::from_str(&e.to_string()));
+            return serde_wasm_bindgen::to_value(&resp)
+                .map_err(|e| JsValue::from_str(&e.to_string()));
         }
 
         let parts: Vec<&str> = trimmed.split_whitespace().collect();
@@ -192,7 +411,12 @@ impl ReplWasmSession {
                     let name = parts[1].to_string();
                     let target_str = parts[2..].join(" ");
                     let budget = ResourceBudget::default();
-                    let mut parser = Parser::with_macros(&target_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
+                    let mut parser = Parser::with_macros(
+                        &target_str,
+                        &mut self.inner.arena,
+                        Some(&self.inner.macros),
+                        budget,
+                    );
                     match parser.parse_formula() {
                         Ok(target_idx) => {
                             self.inner.start_proof(name.clone(), target_idx);
@@ -213,7 +437,12 @@ impl ReplWasmSession {
                     let name = parts[1].to_string();
                     let formula_str = parts[2..].join(" ");
                     let budget = ResourceBudget::default();
-                    let mut parser = Parser::with_macros(&formula_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
+                    let mut parser = Parser::with_macros(
+                        &formula_str,
+                        &mut self.inner.arena,
+                        Some(&self.inner.macros),
+                        budget,
+                    );
                     match parser.parse_formula() {
                         Ok(root_idx) => {
                             self.inner.theorems.push((name.clone(), root_idx));
@@ -227,55 +456,76 @@ impl ReplWasmSession {
                 }
             }
             "deff" => {
-                if parts.len() < 3 || !parts.contains(&":=") {
-                    error_msg = Some("Usage: deff <name>(<args>) := <formula>".to_string());
-                    success = false;
-                } else {
-                    let eq_idx = parts.iter().position(|&x| x == ":=").unwrap();
+                let eq_idx = match parts.iter().position(|&x| x == ":=") {
+                    Some(i) if i >= 2 && i + 1 < parts.len() => Some(i),
+                    _ => None,
+                };
+                if let Some(eq_idx) = eq_idx {
                     let raw_sig = parts[1..eq_idx].join(" ");
                     let formula_str = parts[eq_idx + 1..].join(" ");
-                    let name;
-                    let mut params = Vec::new();
-                    if raw_sig.contains('(') && raw_sig.contains(')') {
-                        let sig_str = raw_sig.replace(" ", "");
-                        let op = sig_str.find('(').unwrap();
-                        let cp = sig_str.find(')').unwrap();
-                        name = sig_str[..op].to_string();
-                        let params_str = &sig_str[op + 1..cp];
-                        if !params_str.is_empty() {
-                            params = params_str.split(',').map(|s| s.to_string()).collect();
-                        }
-                    } else {
-                        let tokens: Vec<&str> = parts[1..eq_idx].iter().cloned().filter(|s| !s.is_empty()).collect();
-                        if tokens.is_empty() {
-                            name = "macro".to_string();
+                    let sig_str = raw_sig.replace(' ', "");
+                    let parsed_sig = if let (Some(op), Some(cp)) = (sig_str.find('('), sig_str.find(')')) {
+                        if op < cp {
+                            let name = sig_str[..op].to_string();
+                            let params_str = &sig_str[op + 1..cp];
+                            let params = if params_str.is_empty() {
+                                Vec::new()
+                            } else {
+                                params_str.split(',').map(|s| s.to_string()).collect()
+                            };
+                            Ok((name, params))
                         } else {
-                            name = tokens[0].to_string();
-                            params = tokens[1..].iter().map(|s| s.to_string()).collect();
+                            Err("Malformed macro signature parentheses.".to_string())
                         }
-                    }
-                    match self.inner.define_macro(name.clone(), params, &formula_str) {
-                        Ok(()) => output_lines.push(format!("Macro {} defined and SCC flattened.", name)),
-                        Err(e) => { error_msg = Some(e); success = false; }
-                    }
-                }
-            }
-            "qed" => {
-                if let Some(state) = &self.inner.active_state {
-                    if state.goals.is_empty() {
-                        output_lines.push("Proof accepted.".to_string());
-                        self.inner.active_state = None;
                     } else {
-                        error_msg = Some(format!("Cannot finish proof: {} goal(s) remaining.", state.goals.len()));
-                        success = false;
+                        let tokens: Vec<&str> = parts[1..eq_idx]
+                            .iter()
+                            .cloned()
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if tokens.is_empty() {
+                            Err("Usage: deff <name>(<args>) := <formula>".to_string())
+                        } else {
+                            Ok((
+                                tokens[0].to_string(),
+                                tokens[1..].iter().map(|s| s.to_string()).collect(),
+                            ))
+                        }
+                    };
+                    match parsed_sig {
+                        Ok((name, params)) if !name.is_empty() => {
+                            match self.inner.define_macro(name.clone(), params, &formula_str) {
+                                Ok(()) => output_lines
+                                    .push(format!("Macro {} defined (stratification verified).", name)),
+                                Err(e) => {
+                                    error_msg = Some(e);
+                                    success = false;
+                                }
+                            }
+                        }
+                        Ok(_) => {
+                            error_msg = Some("Usage: deff <name>(<args>) := <formula>".to_string());
+                            success = false;
+                        }
+                        Err(e) => {
+                            error_msg = Some(e);
+                            success = false;
+                        }
                     }
                 } else {
-                    error_msg = Some("No active proof to finish.".to_string());
+                    error_msg = Some("Usage: deff <name>(<args>) := <formula>".to_string());
                     success = false;
                 }
             }
+            "qed" => match self.inner.finish_proof() {
+                Ok(name) => output_lines.push(format!("Proof accepted. Theorem '{}' registered.", name)),
+                Err(e) => {
+                    error_msg = Some(e);
+                    success = false;
+                }
+            },
             "abort" => {
-                self.inner.active_state = None;
+                self.inner.abort_proof();
                 output_lines.push("Proof aborted.".to_string());
             }
             "show_goal" => {
@@ -283,59 +533,116 @@ impl ReplWasmSession {
                     if let Some(goal) = state.goals.first() {
                         output_lines.push("--- Context ---".to_string());
                         for (name, idx) in &goal.ctx {
-                            output_lines.push(format!("  {} : {}", name, self.inner.format_formula(*idx)));
+                            output_lines.push(format!(
+                                "  {} : {}",
+                                name,
+                                self.inner.format_formula(*idx)
+                            ));
                         }
                         output_lines.push("----------------------".to_string());
                         output_lines.push(format!("  {}", self.inner.format_formula(goal.target)));
                     } else {
-                        output_lines.push("No active goals. Proof complete! Type 'qed' to finish.".to_string());
+                        output_lines.push(
+                            "No more goals. Proof complete! Type 'qed' to finish.".to_string(),
+                        );
                     }
                 } else {
                     output_lines.push("No active proof.".to_string());
                 }
             }
-            "eval" | "check_strat" => {
+            "eval" | "eval_strict" | "check_strat" => {
                 if parts.len() < 2 {
                     error_msg = Some(format!("Usage: {} <formula>", cmd));
                     success = false;
                 } else {
                     let formula_str = parts[1..].join(" ");
-                    match evaluate_formula(&formula_str) {
-                        Ok(res) => {
-                            if res.is_stratified {
-                                output_lines.push(format!("Stratification successful. MCM = {:.2}, Max K-Iterations = {}", res.mcm, res.max_k_iterations));
-                            } else {
-                                output_lines.push(format!("Extensionality Collision! Negative-weight cycle detected (MCM = {:.2})", res.mcm));
+                    let cfg = if cmd == "eval_strict" {
+                        EvalConfig::strict()
+                    } else {
+                        self.inner.eval_config.clone()
+                    };
+                    let budget = ResourceBudget::default();
+                    let mut parser = Parser::with_macros(
+                        &formula_str,
+                        &mut self.inner.arena,
+                        Some(&self.inner.macros),
+                        budget,
+                    );
+                    match parser.parse_formula() {
+                        Ok(root_idx) => match GraphArena::from_formula(
+                            &self.inner.arena,
+                            root_idx,
+                            &cfg,
+                            &budget,
+                        ) {
+                            Ok(mut graph) => {
+                                let eval_res = graph.evaluate_topology();
+                                let limits = ExecutionLimits::compute_for_graph(&graph);
+                                let (max_k, mcm) = match limits {
+                                    Some(l) => (l.max_k_iterations, l.mcm),
+                                    None => (0, if eval_res.is_ok() { 0.0 } else { -1.0 }),
+                                };
+                                match eval_res {
+                                    Ok(_) => output_lines.push(format!(
+                                        "Stratification successful. MCM = {:.2}, Max K-Iterations = {}",
+                                        mcm, max_k
+                                    )),
+                                    Err(e) => output_lines.push(format!(
+                                        "Extensionality Collision! {}",
+                                        e
+                                    )),
+                                }
                             }
-                        }
+                            Err(e) => {
+                                error_msg = Some(e.to_string());
+                                success = false;
+                            }
+                        },
                         Err(e) => {
-                            error_msg = Some(format!("{:?}", e));
+                            error_msg = Some(e.to_string());
                             success = false;
                         }
                     }
                 }
             }
-            // Tactic execution
+            "schonfinkel" => match self.inner.tactic_schonfinkel() {
+                Ok(comb) => output_lines.push(format!("SKI Combinator: {}", comb)),
+                Err(e) => {
+                    error_msg = Some(e);
+                    success = false;
+                }
+            },
+            "sc_cut" => {
+                let name = parts.get(1).copied().unwrap_or("x");
+                match self.inner.tactic_sc_cut(name) {
+                    Ok(()) => output_lines.push(format!("SC bedrock constant '{}' registered.", name)),
+                    Err(e) => {
+                        error_msg = Some(e);
+                        success = false;
+                    }
+                }
+            }
+            // Standard deduction & topological tactics
             _ => {
                 let args: Vec<String> = parts[1..].iter().map(|s| s.to_string()).collect();
                 let res = match cmd {
                     "intro" => {
-                        let name = args.get(0).cloned().unwrap_or_else(|| "H".to_string());
+                        let name = args.first().cloned().unwrap_or_else(|| "H".to_string());
                         self.inner.tactic_intro(name)
                     }
                     "exact" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         self.inner.tactic_exact(&name)
                     }
                     "apply" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         self.inner.tactic_apply(&name)
                     }
                     "split" => self.inner.tactic_split(),
                     "left" => self.inner.tactic_left(),
                     "right" => self.inner.tactic_right(),
                     "destruct" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         let n1 = args.get(1).cloned().unwrap_or_default();
                         let n2 = args.get(2).cloned().unwrap_or_default();
                         self.inner.tactic_destruct(&name, n1, n2)
@@ -347,30 +654,25 @@ impl ReplWasmSession {
                     "stratify" => self.inner.tactic_stratify(),
                     "refl" => self.inner.tactic_refl(),
                     "have" => {
-                        let name = args.get(0).cloned().unwrap_or_else(|| "H".to_string());
+                        let name = args.first().cloned().unwrap_or_else(|| "H".to_string());
                         let formula_str = args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
                         self.inner.tactic_have(&name, &formula_str)
                     }
                     "collapse_loop" => self.inner.tactic_collapse_loop(),
-                    "schonfinkel" => self.inner.tactic_schonfinkel(),
                     "step" => self.inner.tactic_step(),
                     "simp" => self.inner.tactic_simp(),
                     "rw" | "rewrite" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         self.inner.tactic_rw(&name)
                     }
                     "focus_hyp" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         self.inner.tactic_focus_hyp(&name)
                     }
                     "defer" => self.inner.tactic_defer(),
                     "elevate" => {
-                        let name = args.get(0).cloned().unwrap_or_default();
+                        let name = args.first().cloned().unwrap_or_default();
                         self.inner.tactic_elevate(&name)
-                    }
-                    "sc_cut" => {
-                        let name = args.get(0).cloned().unwrap_or_else(|| "x".to_string());
-                        self.inner.tactic_sc_cut(&name)
                     }
                     _ => Err(format!("Unknown command or tactic '{}'", cmd)),
                 };
@@ -379,7 +681,10 @@ impl ReplWasmSession {
                     Ok(()) => {
                         if let Some(state) = &self.inner.active_state {
                             if state.goals.is_empty() {
-                                output_lines.push("No more goals. Proof complete! Type 'qed' to finish.".to_string());
+                                output_lines.push(
+                                    "No more goals. Proof complete! Type 'qed' to finish."
+                                        .to_string(),
+                                );
                             }
                         }
                     }
@@ -403,14 +708,28 @@ impl ReplWasmSession {
 
     pub fn start_proof(&mut self, name: String, target_str: String) -> Result<(), JsValue> {
         let budget = ResourceBudget::default();
-        let mut parser = Parser::with_macros(&target_str, &mut self.inner.arena, Some(&self.inner.macros), budget);
-        let target_idx = parser.parse_formula().map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut parser = Parser::with_macros(
+            &target_str,
+            &mut self.inner.arena,
+            Some(&self.inner.macros),
+            budget,
+        );
+        let target_idx = parser
+            .parse_formula()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
         self.inner.start_proof(name, target_idx);
         Ok(())
     }
 
-    pub fn define_macro(&mut self, name: String, params: Vec<String>, formula_str: String) -> Result<(), JsValue> {
-        self.inner.define_macro(name, params, &formula_str).map_err(|e| JsValue::from_str(&e))
+    pub fn define_macro(
+        &mut self,
+        name: String,
+        params: Vec<String>,
+        formula_str: String,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .define_macro(name, params, &formula_str)
+            .map_err(|e| JsValue::from_str(&e))
     }
 
     pub fn get_state_json(&self) -> Result<JsValue, JsValue> {

@@ -4,68 +4,57 @@ export const SYNTAX_GROUPS = [
   {
     label: 'Quantifiers',
     items: [
-      { code: '∀', desc: 'Universal Quantifier' },
-      { code: '∃', desc: 'Existential Quantifier' },
+      { code: '∀', desc: 'Universal Quantifier (forall)' },
+      { code: '∃', desc: 'Existential Quantifier (exists)' },
     ]
   },
   {
     label: 'Core Logic',
     items: [
-      { code: '~', desc: 'Logical NOT' },
-      { code: '&', desc: 'Logical AND' },
-      { code: '|', desc: 'Logical OR / Bar' },
-      { code: '→', desc: 'Implication' },
-      { code: '↔', desc: 'Biconditional' },
+      { code: '~', desc: 'Logical NOT (¬)' },
+      { code: '/\\', desc: 'Logical AND (∧)' },
+      { code: '\\/', desc: 'Logical OR (∨)' },
+      { code: '→', desc: 'Implication (->)' },
+      { code: '↔', desc: 'Biconditional (<->)' },
     ]
   },
   {
     label: 'Relations',
     items: [
       { code: '=', desc: 'Equality' },
-      { code: '∈', desc: 'Set Membership' },
-      { code: '<', desc: 'Strict Less-Than' },
+      { code: '∈', desc: 'Set Membership (in / e)' },
+      { code: '⊆', desc: 'Set Inclusion (subset)' },
+      { code: '<', desc: 'Strict Stratum Order' },
     ]
   },
   {
-    label: 'Punctuation',
+    label: 'Sets & Punctuation',
     items: [
-      { code: '.', desc: 'Separator' },
+      { code: '{', desc: 'Left Brace (Comprehension / Set)' },
+      { code: '|', desc: 'Comprehension Bar ({x | P})' },
+      { code: '}', desc: 'Right Brace' },
+      { code: '.', desc: 'Quantifier Separator' },
       { code: ',', desc: 'Comma' },
       { code: '(', desc: 'Left Paren' },
       { code: ')', desc: 'Right Paren' },
-      { code: '{', desc: 'Left Brace' },
-      { code: '}', desc: 'Right Brace' },
     ]
   },
   {
-    label: 'Variables',
+    label: 'Variables & Constants',
     items: [
-      { code: 'x', desc: 'Variable' },
-      { code: 'y', desc: 'Variable' },
-      { code: 'z', desc: 'Variable' },
-      { code: 'P', desc: 'Predicate' },
+      { code: 'x', desc: 'Variable x' },
+      { code: 'y', desc: 'Variable y' },
+      { code: 'z', desc: 'Variable z' },
+      { code: 'V', desc: 'Universal Set (SC Bedrock)' },
     ]
   },
   {
-    label: 'Combinators',
+    label: 'Quine Flat Pairs',
     items: [
-      { code: 'lam', desc: 'Lambda' },
-      { code: 'app', desc: 'Combinator App' },
-      { code: 'S', desc: 'Substitution' },
-      { code: 'K', desc: 'Constant' },
-      { code: 'I', desc: 'Identity' },
-    ]
-  },
-  {
-    label: 'Advanced Macros',
-    items: [
-      { code: 'QPair', desc: 'Quine Pair' },
-      { code: 'QProj1', desc: 'Quine 1st Proj' },
-      { code: 'QProj2', desc: 'Quine 2nd Proj' },
-      { code: 'Susp', desc: 'Okasaki Suspension' },
-      { code: '2-SIC', desc: 'Interaction Node' },
-      { code: 'T_Funct', desc: 'T-Functor Elevation' },
-      { code: 'SC_CUT', desc: 'Cantorian Cut' }
+      { code: 'QPair(p, x, y)', desc: 'Quine Type-Level Ordered Pair' },
+      { code: 'QProj1(x, p)', desc: 'Quine 1st Projection' },
+      { code: 'QProj2(y, p)', desc: 'Quine 2nd Projection' },
+      { code: '{x | x = x}', desc: 'Universal Set Comprehension' },
     ]
   }
 ];
@@ -84,11 +73,11 @@ export const SyntaxToolkit: React.FC<SyntaxToolkitProps> = ({ onInsert }) => {
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--mono-black, #333)', marginBottom: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{group.label}</div>
             <div className="syntax-grid">
               {group.items.map((item, idx) => (
-                <button 
-                  key={idx} 
-                  className="btn btn-outline-secondary btn-sm rounded-0 syntax-btn" 
-                  style={{ padding: '0.15rem 0.4rem', fontSize: '1rem', borderRadius: 0 }} 
-                  title={item.desc} 
+                <button
+                  key={idx}
+                  className="btn btn-outline-secondary btn-sm rounded-0 syntax-btn"
+                  style={{ padding: '0.15rem 0.4rem', fontSize: '0.95rem', borderRadius: 0 }}
+                  title={item.desc}
                   onClick={() => onInsert(item.code)}
                 >
                   <code>{item.code}</code>
