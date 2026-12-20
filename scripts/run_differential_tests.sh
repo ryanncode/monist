@@ -21,6 +21,21 @@ if [ -z "$LEAN_DIR" ] || [ ! -d "$LEAN_DIR" ]; then
 fi
 
 LEAN_BIN="$LEAN_DIR/.lake/build/bin/parse-strat"
+NF_VALIDATE_DIR="$LEAN_DIR/../nf-validate"
+
+echo "================================================================================"
+echo "  0. Lean 4 Frozen Contract & PrintAxioms Audit Gate (nf-validate)"
+echo "================================================================================"
+if [ -d "$NF_VALIDATE_DIR" ]; then
+    printf "[RUN ] %-50s ... " "NfValidate.Statements + NfValidate.PrintAxioms"
+    if (cd "$NF_VALIDATE_DIR" && lake build NfValidate.Statements NfValidate.PrintAxioms >/dev/null 2>&1); then
+        printf "\033[32mPASS (Zero forbidden axioms)\033[0m\n"
+    else
+        printf "\033[31mFAIL (Axiom audit gate failed!)\033[0m\n"
+        exit 1
+    fi
+fi
+
 if [ ! -x "$LEAN_BIN" ]; then
     echo "Building Lean parse-strat binary..."
     (cd "$LEAN_DIR" && lake build)
@@ -179,6 +194,9 @@ corpus=(
     "default|0|QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)"
     "default|1|QPair(p, x, y) /\\ x in y"
     "default|0|exists x . forall y . x in y"
+    "default|0|exists alpha . forall beta . alpha in beta"
+    "default|0|(y in z) /\\ (x in y)"
+    "default|1|(x in x) \\/ (x in y /\\ y in z)"
     "default|2|x = y trailing_garbage"
     "default|2|(x = y"
     "default|2|x <- y"
@@ -247,6 +265,7 @@ itp_tests=(
     "test_strict_subset_asym.txt|Proof accepted. Theorem 'Strict_Sub_Asym' registered."
     "test_subset_transitivity.txt|Proof accepted. Theorem 'Subset_Trans' registered."
     "test_tactic_mockups.txt|Proof accepted. Theorem 'Test_Have' registered."
+    "test_shadowing_parity.txt|Proof accepted. Theorem 'Shadow_Parity' registered."
 )
 
 itp_pass=0

@@ -406,6 +406,11 @@ pub fn extract_constraints_aux(
     }
 }
 
+enum BfsError {
+    NegativeCycle(Vec<(usize, usize, i32)>),
+    Overflow(String),
+}
+
 /// The GraphArena represents the CPU Geometry Layer in the hybrid pipeline.
 /// Stores scoped variables, directed weighted difference constraints, and
 /// deterministic SC neutralization actions.
@@ -673,12 +678,12 @@ impl GraphArena {
 
     /// Fast Path 1: O(V+E) BFS potential solver for pure equality-constraint graphs
     /// (all `Eq`, `Mem`, `QPair`, `QProj1`, `QProj2` formulas).
-    fn solve_equality_bfs(&self) -> Result<Vec<i32>, Vec<(usize, usize, i32)>> {
+    fn solve_equality_bfs(&self) -> Result<Vec<i32>, BfsError> {
         let n = self.vars.len();
         let mut adj: Vec<Vec<(usize, i32)>> = vec![Vec::new(); n];
         for &(u, v, w, _) in &self.edges {
             if u == v && w < 0 {
-                return Err(vec![(u, v, w)]);
+                return Err(BfsError::NegativeCycle(vec![(u, v, w)]));
             }
             adj[u].push((v, w));
         }
@@ -701,7 +706,9 @@ impl GraphArena {
             while let Some(u) = queue.pop_front() {
                 let du = dist[u];
                 for &(v, w) in &adj[u] {
-                    let expected = du.saturating_add(w as i64);
+                    let expected = du.checked_add(w as i64).ok_or_else(|| {
+                        BfsError::Overflow("Numeric overflow in equality BFS potential walk".to_string())
+                    })?;
                     if !visited[v] {
                         visited[v] = true;
                         dist[v] = expected;
@@ -719,7 +726,12 @@ impl GraphArena {
                             fuel -= 1;
                             if depth[a] >= depth[b] {
                                 if let Some((pa, wa)) = parent[a] {
-                                    up_from_v.push((a, pa, -wa));
+                                    let neg_wa = wa.checked_neg().ok_or_else(|| {
+                                        BfsError::Overflow(
+                                            "Numeric overflow negating BFS edge weight".to_string(),
+                                        )
+                                    })?;
+                                    up_from_v.push((a, pa, neg_wa));
                                     a = pa;
                                 } else {
                                     break;
@@ -736,26 +748,38 @@ impl GraphArena {
                         raw_cycle.extend(down_to_u);
                         raw_cycle.push((u, v, w));
 
-                        let total_w: i64 = raw_cycle.iter().map(|(_, _, ew)| *ew as i64).sum();
+                        let total_w = raw_cycle
+                            .iter()
+                            .try_fold(0i64, |acc, (_, _, ew)| acc.checked_add(*ew as i64))
+                            .ok_or_else(|| {
+                                BfsError::Overflow("Numeric overflow summing BFS cycle weights".to_string())
+                            })?;
                         let final_cycle = if total_w < 0 {
                             raw_cycle
                         } else {
-                            raw_cycle
-                                .into_iter()
-                                .rev()
-                                .map(|(eu, ev, ew)| (ev, eu, -ew))
-                                .collect()
+                            let mut rev = Vec::with_capacity(raw_cycle.len());
+                            for (eu, ev, ew) in raw_cycle.into_iter().rev() {
+                                let neg_ew = ew.checked_neg().ok_or_else(|| {
+                                    BfsError::Overflow(
+                                        "Numeric overflow negating reversed BFS cycle edge".to_string(),
+                                    )
+                                })?;
+                                rev.push((ev, eu, neg_ew));
+                            }
+                            rev
                         };
-                        return Err(final_cycle);
+                        return Err(BfsError::NegativeCycle(final_cycle));
                     }
                 }
             }
         }
 
-        let out = dist
-            .into_iter()
-            .map(|x| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-            .collect();
+        let mut out = Vec::with_capacity(n);
+        for x in dist {
+            out.push(i32::try_from(x).map_err(|_| {
+                BfsError::Overflow("Numeric overflow converting BFS depth to i32".to_string())
+            })?);
+        }
         Ok(out)
     }
 
@@ -786,7 +810,10 @@ impl GraphArena {
             if v != next_u {
                 return false;
             }
-            total += w as i64;
+            total = match total.checked_add(w as i64) {
+                Some(t) => t,
+                None => return false,
+            };
         }
         total < 0
     }
@@ -842,12 +869,21 @@ impl GraphArena {
         if self.all_edges_bidirectional() {
             match self.solve_equality_bfs() {
                 Ok(d) => {
-                    debug_assert!(self.verify_witness(&d));
+                    if !self.verify_witness(&d) {
+                        return Err("Internal solver error: BFS witness failed verification".to_string());
+                    }
                     let (is_nfp, is_nfi) = self.classify_subsystems(&d);
                     return Ok((d, self.sc_actions.clone(), is_nfp, is_nfi));
                 }
-                Err(cycle) => {
-                    debug_assert!(self.verify_negative_cycle(&cycle));
+                Err(BfsError::Overflow(msg)) => {
+                    return Err(msg);
+                }
+                Err(BfsError::NegativeCycle(cycle)) => {
+                    if !self.verify_negative_cycle(&cycle) {
+                        return Err(
+                            "Internal solver error: BFS negative cycle failed verification".to_string(),
+                        );
+                    }
                     self.last_cycle_edges = cycle.clone();
                     return Err(self.format_collision(&cycle));
                 }
@@ -991,7 +1027,12 @@ impl GraphArena {
             }
 
             cycle.reverse();
-            debug_assert!(self.verify_negative_cycle(&cycle));
+            if !self.verify_negative_cycle(&cycle) {
+                return Err(
+                    "Internal solver error: Bellman-Ford negative cycle failed verification"
+                        .to_string(),
+                );
+            }
             self.last_cycle_edges = cycle.clone();
             return Err(self.format_collision(&cycle));
         }
@@ -1003,7 +1044,9 @@ impl GraphArena {
                     .map_err(|_| "Numeric overflow converting Bellman-Ford depth".to_string())?,
             );
         }
-        debug_assert!(self.verify_witness(&d_i32));
+        if !self.verify_witness(&d_i32) {
+            return Err("Internal solver error: Bellman-Ford witness failed verification".to_string());
+        }
         let (is_nfp, is_nfi) = self.classify_subsystems(&d_i32);
         Ok((d_i32, self.sc_actions.clone(), is_nfp, is_nfi))
     }
@@ -1128,5 +1171,55 @@ impl GraphArena {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod negative_control_tests {
+    use super::*;
+
+    #[test]
+    fn test_bfs_i32_overflow_returns_err_not_clamp() {
+        // Pure bidirectional equality graph where true potential exceeds i32::MAX:
+        // d[v1] - d[v0] = i32::MAX, d[v2] - d[v1] = 1 => d[v2] = i32::MAX + 1 (overflow!)
+        let mut g = GraphArena::new();
+        let v0 = g.add_var(ScopedVar(Var::Free("v0".into()), 0));
+        let v1 = g.add_var(ScopedVar(Var::Free("v1".into()), 0));
+        let v2 = g.add_var(ScopedVar(Var::Free("v2".into()), 0));
+        g.edges.push((v0, v1, i32::MAX, false));
+        g.edges.push((v1, v0, -i32::MAX, false));
+        g.edges.push((v1, v2, 1, false));
+        g.edges.push((v2, v1, -1, false));
+
+        let err = g
+            .evaluate_topology()
+            .expect_err("i32::MAX + 1 equality chain must error, not silently clamp");
+        assert!(
+            err.to_lowercase().contains("overflow"),
+            "expected overflow error, got: {}",
+            err
+        );
+        assert!(
+            !err.contains("Extensionality Collision"),
+            "overflow must not be misreported as Extensionality Collision"
+        );
+    }
+
+    #[test]
+    fn test_bellman_ford_near_zero_negative_cycle_is_verified() {
+        // Directed 4-node cycle: 0 -> 1 (0), 1 -> 2 (0), 2 -> 3 (0), 3 -> 0 (-1)
+        let mut g = GraphArena::new();
+        let v0 = g.add_var(ScopedVar(Var::Free("a".into()), 0));
+        let v1 = g.add_var(ScopedVar(Var::Free("b".into()), 0));
+        let v2 = g.add_var(ScopedVar(Var::Free("c".into()), 0));
+        let v3 = g.add_var(ScopedVar(Var::Free("d".into()), 0));
+        g.edges.push((v0, v1, 0, false));
+        g.edges.push((v1, v2, 0, false));
+        g.edges.push((v2, v3, 0, false));
+        g.edges.push((v3, v0, -1, false));
+
+        let err = g.evaluate_topology().expect_err("negative cycle must fail");
+        assert!(err.contains("Extensionality Collision"));
+        assert!(g.verify_negative_cycle(&g.last_cycle_edges));
     }
 }

@@ -252,7 +252,7 @@ impl ReplSession {
 
         match target_formula {
             Formula::Impl(p, q) => {
-                current_goal.ctx.push((name, p));
+                current_goal.ctx.insert(0, (name, p));
                 current_goal.target = q;
                 state.goals.insert(0, current_goal);
                 Ok(())
@@ -401,8 +401,8 @@ impl ReplSession {
             match hyp_formula {
                 Formula::Conj(p, q) => {
                     current_goal.ctx.remove(hyp_pos);
-                    current_goal.ctx.push((name1, p));
-                    current_goal.ctx.push((name2, q));
+                    current_goal.ctx.insert(0, (name2, q));
+                    current_goal.ctx.insert(0, (name1, p));
                     state.goals.insert(0, current_goal);
                     Ok(())
                 }
@@ -410,8 +410,8 @@ impl ReplSession {
                     current_goal.ctx.remove(hyp_pos);
                     let mut g1 = current_goal.clone();
                     let mut g2 = current_goal;
-                    g1.ctx.push((name1, p));
-                    g2.ctx.push((name2, q));
+                    g1.ctx.insert(0, (name1, p));
+                    g2.ctx.insert(0, (name2, q));
                     state.goals.insert(0, g2);
                     state.goals.insert(0, g1);
                     Ok(())
@@ -1137,6 +1137,19 @@ mod tests {
         assert!(s.tactic_stratify().is_err(), "Omega in Omega fails before sc_cut");
         s.tactic_sc_cut("Omega").unwrap();
         assert!(s.tactic_stratify().is_ok(), "Omega in Omega succeeds after sc_cut Omega");
+        assert!(s.finish_proof().is_ok());
+    }
+
+    #[test]
+    fn test_duplicate_hypothesis_shadowing_newest_first_parity() {
+        // Matches Lean `parse-strat` newest-first context shadowing:
+        // `intro H; intro H; exact H` resolves the inner (most recent) `H : y = z`.
+        let mut s = ReplSession::new();
+        let t = parse(&mut s, "(x = y) -> (y = z) -> (y = z)");
+        s.start_proof("ShadowParity".into(), t);
+        s.tactic_intro("H".into()).unwrap();
+        s.tactic_intro("H".into()).unwrap();
+        assert!(s.tactic_exact("H").is_ok());
         assert!(s.finish_proof().is_ok());
     }
 }

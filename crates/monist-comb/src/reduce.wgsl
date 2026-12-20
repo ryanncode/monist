@@ -13,6 +13,12 @@ struct State {
 @group(0) @binding(0) var<storage, read_write> arena: array<Node>;
 @group(0) @binding(1) var<storage, read_write> free_list: array<u32>;
 @group(0) @binding(2) var<storage, read_write> state: State;
+@group(0) @binding(3) var<storage, read_write> slot_kind: array<atomic<u32>>;
+
+const KIND_FREE: u32 = 0u;
+const KIND_NODE: u32 = 1u;
+const KIND_WIRE: u32 = 2u;
+const KIND_VAR: u32 = 3u;
 
 const TAG_VAR: u32 = 0u;
 const TAG_REF: u32 = 1u;
@@ -22,6 +28,8 @@ const TAG_CON: u32 = 4u;
 const TAG_DUP: u32 = 5u;
 const TAG_OPR: u32 = 6u;
 const TAG_SWI: u32 = 7u;
+
+const EMPTY_PORT: u32 = 0xFFFFFFFFu;
 
 fn get_tag(port: u32) -> u32 {
     return port & 0x7u;
@@ -35,7 +43,16 @@ fn make_port(tag: u32, val: u32) -> u32 {
     return (tag & 0x7u) | (val << 3u);
 }
 
+fn is_active_or_var(port: u32) -> bool {
+    if (port == EMPTY_PORT) {
+        return false;
+    }
+    let t = get_tag(port);
+    return t >= TAG_CON || t == TAG_VAR;
+}
+
 fn push_free(idx: u32) {
+    atomicStore(&slot_kind[idx], KIND_FREE);
     let prev = atomicAdd(&state.free_list_head, 1);
     if (prev >= 0 && u32(prev) < arrayLength(&free_list)) {
         free_list[u32(prev)] = idx;
@@ -67,9 +84,40 @@ fn atomic_write_port(idx: u32, port_id: u32, val: u32) {
 }
 
 fn try_link(wire_idx: u32, p1: u32, p2: u32) {
+    if (p1 == EMPTY_PORT || p2 == EMPTY_PORT) {
+        return;
+    }
+
     let tag1 = get_tag(p1);
     let tag2 = get_tag(p2);
     let arena_len = arrayLength(&arena);
+
+    // Wait-free linear TAG_VAR wire-slot deposit (portable atomicExchange only)
+    if ((tag1 == TAG_VAR && tag2 != TAG_VAR) || (tag2 == TAG_VAR && tag1 != TAG_VAR)) {
+        let var_port = select(p2, p1, tag1 == TAG_VAR);
+        let other_port = select(p1, p2, tag1 == TAG_VAR);
+        let v_slot = get_val(var_port);
+        if (v_slot >= arena_len || v_slot == wire_idx) {
+            return;
+        }
+        if (atomicLoad(&slot_kind[v_slot]) != KIND_VAR) {
+            return;
+        }
+        let old_p1 = atomicExchange(&arena[wire_idx].port1, make_port(TAG_ERA, 0u));
+        if (old_p1 != p1) {
+            return;
+        }
+        atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+        push_free(wire_idx);
+        atomicAdd(&state.interactions, 1u);
+
+        let prev = atomicExchange(&arena[v_slot].port1, other_port);
+        if (prev != EMPTY_PORT) {
+            atomicStore(&arena[v_slot].port2, prev);
+            atomicStore(&slot_kind[v_slot], KIND_WIRE);
+        }
+        return;
+    }
 
     if (tag1 >= TAG_CON && tag2 >= TAG_CON) {
         let idx1 = get_val(p1);
@@ -88,9 +136,9 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
             return;
         }
         atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
-        atomicAdd(&state.interactions, 1u);
 
         if (tag1 == tag2) {
+            atomicAdd(&state.interactions, 1u);
             let a1 = atomicLoad(&arena[idx1].port1);
             let a2 = atomicLoad(&arena[idx1].port2);
             let b1 = atomicLoad(&arena[idx2].port1);
@@ -98,37 +146,93 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
 
             atomic_write_port(idx1, 1u, a1);
             atomic_write_port(idx1, 2u, b1);
+            atomicStore(&slot_kind[idx1], KIND_WIRE);
+
             atomic_write_port(idx2, 1u, a2);
             atomic_write_port(idx2, 2u, b2);
+            atomicStore(&slot_kind[idx2], KIND_WIRE);
+
             push_free(wire_idx);
         } else {
+            // Commutation (2-SIC): allocate 4 commuted nodes + 4 internal TAG_VAR wire slots + 1 external wire slot
             let n1 = pop_free();
             let n2 = pop_free();
             let n3 = pop_free();
             let n4 = pop_free();
+            let v11 = pop_free();
+            let v12 = pop_free();
+            let v21 = pop_free();
+            let v22 = pop_free();
+            let w4 = pop_free();
 
-            if (n1 != 0xFFFFFFFFu && n2 != 0xFFFFFFFFu && n3 != 0xFFFFFFFFu && n4 != 0xFFFFFFFFu) {
-                atomic_write_port(n1, 1u, make_port(tag2, n3));
-                atomic_write_port(n1, 2u, make_port(tag2, n4));
-                atomic_write_port(n2, 1u, make_port(tag2, n3));
-                atomic_write_port(n2, 2u, make_port(tag2, n4));
-                atomic_write_port(n3, 1u, make_port(tag1, n1));
-                atomic_write_port(n3, 2u, make_port(tag1, n2));
-                atomic_write_port(n4, 1u, make_port(tag1, n1));
-                atomic_write_port(n4, 2u, make_port(tag1, n2));
+            if (n1 != 0xFFFFFFFFu && n2 != 0xFFFFFFFFu && n3 != 0xFFFFFFFFu && n4 != 0xFFFFFFFFu
+                && v11 != 0xFFFFFFFFu && v12 != 0xFFFFFFFFu && v21 != 0xFFFFFFFFu && v22 != 0xFFFFFFFFu
+                && w4 != 0xFFFFFFFFu) {
+                atomicAdd(&state.interactions, 1u);
 
-                atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
-                atomic_write_port(idx1, 2u, make_port(TAG_ERA, 0u));
-                atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
-                atomic_write_port(idx2, 2u, make_port(TAG_ERA, 0u));
-                push_free(idx1);
-                push_free(idx2);
-                push_free(wire_idx);
+                let a1 = atomicLoad(&arena[idx1].port1);
+                let a2 = atomicLoad(&arena[idx1].port2);
+                let b1 = atomicLoad(&arena[idx2].port1);
+                let b2 = atomicLoad(&arena[idx2].port2);
+
+                // Initialize 4 internal linear wire slots (KIND_VAR)
+                atomic_write_port(v11, 1u, EMPTY_PORT);
+                atomic_write_port(v11, 2u, EMPTY_PORT);
+                atomicStore(&slot_kind[v11], KIND_VAR);
+                atomic_write_port(v12, 1u, EMPTY_PORT);
+                atomic_write_port(v12, 2u, EMPTY_PORT);
+                atomicStore(&slot_kind[v12], KIND_VAR);
+                atomic_write_port(v21, 1u, EMPTY_PORT);
+                atomic_write_port(v21, 2u, EMPTY_PORT);
+                atomicStore(&slot_kind[v21], KIND_VAR);
+                atomic_write_port(v22, 1u, EMPTY_PORT);
+                atomic_write_port(v22, 2u, EMPTY_PORT);
+                atomicStore(&slot_kind[v22], KIND_VAR);
+
+                // Wire 4 commuted nodes (KIND_NODE) to internal linear slots (matching GNet::reduce)
+                atomic_write_port(n1, 1u, make_port(TAG_VAR, v11));
+                atomic_write_port(n1, 2u, make_port(TAG_VAR, v21));
+                atomicStore(&slot_kind[n1], KIND_NODE);
+                atomic_write_port(n2, 1u, make_port(TAG_VAR, v12));
+                atomic_write_port(n2, 2u, make_port(TAG_VAR, v22));
+                atomicStore(&slot_kind[n2], KIND_NODE);
+                atomic_write_port(n3, 1u, make_port(TAG_VAR, v11));
+                atomic_write_port(n3, 2u, make_port(TAG_VAR, v12));
+                atomicStore(&slot_kind[n3], KIND_NODE);
+                atomic_write_port(n4, 1u, make_port(TAG_VAR, v21));
+                atomic_write_port(n4, 2u, make_port(TAG_VAR, v22));
+                atomicStore(&slot_kind[n4], KIND_NODE);
+
+                // Rewire all 4 external auxiliary ports (a1, a2, b1, b2) as KIND_WIRE
+                atomic_write_port(idx1, 1u, make_port(tag2, n1));
+                atomic_write_port(idx1, 2u, a1);
+                atomicStore(&slot_kind[idx1], KIND_WIRE);
+
+                atomic_write_port(idx2, 1u, make_port(tag2, n2));
+                atomic_write_port(idx2, 2u, a2);
+                atomicStore(&slot_kind[idx2], KIND_WIRE);
+
+                atomic_write_port(wire_idx, 1u, make_port(tag1, n3));
+                atomic_write_port(wire_idx, 2u, b1);
+                atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+
+                atomic_write_port(w4, 1u, make_port(tag1, n4));
+                atomic_write_port(w4, 2u, b2);
+                atomicStore(&slot_kind[w4], KIND_WIRE);
             } else {
+                // OOM rollback: restore claimed wire and return any popped slots cleanly
                 if (n1 != 0xFFFFFFFFu) { push_free(n1); }
                 if (n2 != 0xFFFFFFFFu) { push_free(n2); }
                 if (n3 != 0xFFFFFFFFu) { push_free(n3); }
                 if (n4 != 0xFFFFFFFFu) { push_free(n4); }
+                if (v11 != 0xFFFFFFFFu) { push_free(v11); }
+                if (v12 != 0xFFFFFFFFu) { push_free(v12); }
+                if (v21 != 0xFFFFFFFFu) { push_free(v21); }
+                if (v22 != 0xFFFFFFFFu) { push_free(v22); }
+                if (w4 != 0xFFFFFFFFu) { push_free(w4); }
+                atomic_write_port(wire_idx, 2u, p2);
+                atomic_write_port(wire_idx, 1u, p1);
+                atomicStore(&slot_kind[wire_idx], KIND_WIRE);
             }
         }
     } else if (tag1 >= TAG_CON && tag2 == TAG_NUM) {
@@ -180,10 +284,26 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
         atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
 
         atomicAdd(&state.interactions, 1u);
-        atomic_write_port(target_idx, 1u, make_port(TAG_ERA, 0u));
-        atomic_write_port(target_idx, 2u, make_port(TAG_ERA, 0u));
-        push_free(target_idx);
-        push_free(wire_idx);
+        let a1 = atomicLoad(&arena[target_idx].port1);
+        let a2 = atomicLoad(&arena[target_idx].port2);
+
+        if (is_active_or_var(a1)) {
+            atomic_write_port(wire_idx, 1u, a1);
+            atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+            atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+        } else {
+            push_free(wire_idx);
+        }
+
+        if (is_active_or_var(a2)) {
+            atomic_write_port(target_idx, 1u, a2);
+            atomic_write_port(target_idx, 2u, make_port(TAG_ERA, 0u));
+            atomicStore(&slot_kind[target_idx], KIND_WIRE);
+        } else {
+            atomic_write_port(target_idx, 1u, make_port(TAG_ERA, 0u));
+            atomic_write_port(target_idx, 2u, make_port(TAG_ERA, 0u));
+            push_free(target_idx);
+        }
     }
 }
 
@@ -196,6 +316,9 @@ fn cycle_gc(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
     let p1 = atomicLoad(&arena[idx].port1);
     let p2 = atomicLoad(&arena[idx].port2);
+    if (p1 == EMPTY_PORT || p2 == EMPTY_PORT) {
+        return;
+    }
     let tag1 = get_tag(p1);
     let tag2 = get_tag(p2);
 
@@ -217,8 +340,14 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     if (idx >= arrayLength(&arena)) {
         return;
     }
+    if (atomicLoad(&slot_kind[idx]) != KIND_WIRE) {
+        return;
+    }
 
     let p1 = atomicLoad(&arena[idx].port1);
     let p2 = atomicLoad(&arena[idx].port2);
+    if (p1 == EMPTY_PORT || p2 == EMPTY_PORT) {
+        return;
+    }
     try_link(idx, p1, p2);
 }

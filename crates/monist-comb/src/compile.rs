@@ -100,10 +100,22 @@ impl<'a> Compiler<'a> {
                     self.register_var_req(v1, expected_level - 1, env);
                     self.register_var_req(v2, expected_level, env);
                 }
-                Atomic::QPair(v1, v2, v3) | Atomic::App(v1, v2, v3) | Atomic::Lam(v1, v2, v3) => {
+                Atomic::QPair(v1, v2, v3) => {
                     self.register_var_req(v1, expected_level, env);
                     self.register_var_req(v2, expected_level, env);
                     self.register_var_req(v3, expected_level, env);
+                }
+                Atomic::App(z, u, v) => {
+                    // z = u(v): d[z] = d[v], d[u] <= d[v] + 1
+                    self.register_var_req(z, expected_level - 1, env);
+                    self.register_var_req(u, expected_level, env);
+                    self.register_var_req(v, expected_level - 1, env);
+                }
+                Atomic::Lam(z, x, t) => {
+                    // z = \x. t: d[t] = d[x], d[z] <= d[x] + 1
+                    self.register_var_req(z, expected_level, env);
+                    self.register_var_req(x, expected_level - 1, env);
+                    self.register_var_req(t, expected_level - 1, env);
                 }
             },
             Formula::Neg(inner) => self.compute_min_levels(*inner, expected_level, env, binder_ids),
@@ -156,26 +168,29 @@ impl<'a> Compiler<'a> {
                 .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
             Formula::Univ(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
+                let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
                 let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
-                let abstracted = inner_comb.abstract_var(var_name);
+                let abstracted = inner_comb.abstract_var(&bound_key);
                 Comb::Forall.app(abstracted)
             }
             Formula::Exist(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
+                let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
                 let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
-                let abstracted = inner_comb.abstract_var(var_name);
+                let abstracted = inner_comb.abstract_var(&bound_key);
                 Comb::Var("Exists".to_string()).app(abstracted)
             }
             Formula::Comp(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
+                let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
                 let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
                 env.pop();
-                inner_comb.abstract_var(var_name)
+                inner_comb.abstract_var(&bound_key)
             }
         }
     }
@@ -214,15 +229,15 @@ impl<'a> Compiler<'a> {
                 Comb::Var("QProj2".to_string()).app(cy).app(cp)
             }
             Atomic::App(z, u, v) => {
-                let cz = self.compile_var(z, expected_level, env);
+                let cz = self.compile_var(z, expected_level - 1, env);
                 let cu = self.compile_var(u, expected_level, env);
-                let cv = self.compile_var(v, expected_level, env);
+                let cv = self.compile_var(v, expected_level - 1, env);
                 Comb::Var("App".to_string()).app(cz).app(cu).app(cv)
             }
             Atomic::Lam(z, x, t) => {
                 let cz = self.compile_var(z, expected_level, env);
-                let cx = self.compile_var(x, expected_level, env);
-                let ct = self.compile_var(t, expected_level, env);
+                let cx = self.compile_var(x, expected_level - 1, env);
+                let ct = self.compile_var(t, expected_level - 1, env);
                 Comb::Var("Lam".to_string()).app(cz).app(cx).app(ct)
             }
         }
@@ -230,7 +245,12 @@ impl<'a> Compiler<'a> {
 
     fn compile_var(&self, var: &Var, expected_level: i32, env: &[(String, usize)]) -> Comb {
         let key = Self::resolve_var_key(var, env);
-        let mut comb = Comb::Var(key.0.clone());
+        let comb_name = if key.1 == 0 {
+            key.0.clone()
+        } else {
+            format!("__b_{}_{}", key.1, key.0)
+        };
+        let mut comb = Comb::Var(comb_name);
 
         if let Some(&min_lvl) = self.min_levels.get(&key) {
             if expected_level > min_lvl {
@@ -254,7 +274,7 @@ mod tests {
     fn test_compile_formula() {
         let mut arena = FormulaArena::new();
         let inner = arena.add(Formula::Atom(Atomic::Mem(
-            Var::Free("x".to_string()),
+            Var::Bound(0),
             Var::Free("y".to_string()),
         )));
         let comp = arena.add(Formula::Comp(0, "x".to_string(), inner));
@@ -325,5 +345,84 @@ mod tests {
         let atom = arena.add(Formula::Atom(Atomic::Eq(Var::Bound(5), Var::Free("y".into()))));
         let mut compiler = Compiler::new(&arena);
         let _ = compiler.compile(atom);
+    }
+
+    #[test]
+    fn test_no_capture_of_outer_free_variable() {
+        // forall x . (x_bound = y) /\ (y in x_free)
+        // Outer free variable `x` MUST remain free (`Comb::Var("x")`) and never be captured
+        // by the inner binder `forall x`, and no internal `__b_` name may leak.
+        let mut arena = FormulaArena::new();
+        let eq = arena.add(Formula::Atom(Atomic::Eq(
+            Var::Bound(0),
+            Var::Free("y".into()),
+        )));
+        let mem = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free("y".into()),
+            Var::Free("x".into()),
+        )));
+        let conj = arena.add(Formula::Conj(eq, mem));
+        let forall = arena.add(Formula::Univ(1, "x".into(), conj));
+
+        let mut compiler = Compiler::new(&arena);
+        let compiled = compiler.compile(forall);
+        assert!(
+            compiled.contains_var("x"),
+            "outer free variable x was erroneously captured: {:?}",
+            compiled
+        );
+        let dbg = format!("{:?}", compiled);
+        assert!(
+            !dbg.contains("__b_"),
+            "internal bound variable key leaked into compiled combinator: {}",
+            dbg
+        );
+    }
+
+    #[test]
+    fn test_app_and_lam_level_offsets() {
+        // (u = v) -> App(z, u, v): in App, u is at expected_level while v/z are at expected_level - 1,
+        // so in (u = v) v gets T-weaked once (`T v`).
+        let mut arena = FormulaArena::new();
+        let eq_uv = arena.add(Formula::Atom(Atomic::Eq(
+            Var::Free("u".into()),
+            Var::Free("v".into()),
+        )));
+        let app_zuv = arena.add(Formula::Atom(Atomic::App(
+            Var::Free("z".into()),
+            Var::Free("u".into()),
+            Var::Free("v".into()),
+        )));
+        let impl_app = arena.add(Formula::Impl(eq_uv, app_zuv));
+        let mut compiler = Compiler::new(&arena);
+        let res_app = compiler.compile(impl_app);
+        let dbg_app = format!("{:?}", res_app);
+        assert!(
+            dbg_app.contains("App(T, Var(\"v\"))"),
+            "expected T-weaking on v for Atomic::App level offset, got: {}",
+            dbg_app
+        );
+
+        // (z = x) -> Lam(z, x, t): in Lam, z is at expected_level while x/t are at expected_level - 1,
+        // so in (z = x) x gets T-weaked once (`T x`).
+        let mut arena2 = FormulaArena::new();
+        let eq_zx = arena2.add(Formula::Atom(Atomic::Eq(
+            Var::Free("z".into()),
+            Var::Free("x".into()),
+        )));
+        let lam_zxt = arena2.add(Formula::Atom(Atomic::Lam(
+            Var::Free("z".into()),
+            Var::Free("x".into()),
+            Var::Free("t".into()),
+        )));
+        let impl_lam = arena2.add(Formula::Impl(eq_zx, lam_zxt));
+        let mut compiler2 = Compiler::new(&arena2);
+        let res_lam = compiler2.compile(impl_lam);
+        let dbg_lam = format!("{:?}", res_lam);
+        assert!(
+            dbg_lam.contains("App(T, Var(\"x\"))"),
+            "expected T-weaking on x for Atomic::Lam level offset, got: {}",
+            dbg_lam
+        );
     }
 }

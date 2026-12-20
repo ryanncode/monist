@@ -98,7 +98,6 @@ fn main() -> RlResult<()> {
                     std::process::exit(2);
                 }
             };
-            graph.collapse_scc_0_weight();
 
             match graph.evaluate_topology() {
                 Ok((_, actions, _, _)) => {
@@ -142,7 +141,6 @@ fn main() -> RlResult<()> {
                     std::process::exit(2);
                 }
             };
-            graph.collapse_scc_0_weight();
 
             let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
                 Ok((depths, actions, _, _)) => (None, actions, Some(depths)),
@@ -191,7 +189,6 @@ fn main() -> RlResult<()> {
                     std::process::exit(2);
                 }
             };
-            graph.collapse_scc_0_weight();
 
             if *export_smt {
                 let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
@@ -488,7 +485,6 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                     return false;
                 }
             };
-            graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
                 Ok((_, _, _, _)) => println!("{}", "Stratification successful.".green()),
                 Err(e) => println!("{}: {}", "Error".red(), e),
@@ -777,7 +773,6 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                     return false;
                 }
             };
-            graph.collapse_scc_0_weight();
             match graph.evaluate_topology() {
                 Ok((_, _, _, _)) => {
                     println!("{}", "Stratification successful. Topologically sound.".green())

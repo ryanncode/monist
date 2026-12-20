@@ -1,7 +1,50 @@
-use crate::ast::{GNet, Node, Port, TAG_CON, TAG_ERA, TAG_NUM, TAG_OPR, TAG_SWI};
+use crate::ast::{GNet, Node, Port, TAG_CON, TAG_ERA, TAG_NUM, TAG_OPR, TAG_SWI, TAG_VAR};
 use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
+
+const EMPTY_PORT: u32 = 0xFFFF_FFFF;
+const KIND_FREE: u32 = 0;
+const KIND_NODE: u32 = 1;
+const KIND_WIRE: u32 = 2;
+const KIND_VAR: u32 = 3;
+
+fn is_active_or_var(port: Port) -> bool {
+    port.0 != EMPTY_PORT && (port.tag() >= TAG_CON || port.tag() == TAG_VAR)
+}
+
+/// Classifies each arena slot into `KIND_FREE`, `KIND_NODE` (auxiliary ports of a node
+/// targeted by another slot's active port), or `KIND_WIRE` (top-level active-pair wire).
+/// Prevents node auxiliary ports from falsely interacting with their own siblings.
+fn classify_slots(net: &GNet) -> Vec<u32> {
+    let n = net.nodes.len();
+    let mut kinds = vec![KIND_WIRE; n];
+    for &free_idx in &net.free_list {
+        if (free_idx as usize) < n {
+            kinds[free_idx as usize] = KIND_FREE;
+        }
+    }
+    for (idx, node) in net.nodes.iter().enumerate() {
+        if kinds[idx] == KIND_FREE {
+            continue;
+        }
+        let p1 = node.port1();
+        let p2 = node.port2();
+        if p1.tag() >= TAG_CON {
+            let target = p1.val() as usize;
+            if target < n && target != idx && kinds[target] != KIND_FREE {
+                kinds[target] = KIND_NODE;
+            }
+        }
+        if p2.tag() >= TAG_CON {
+            let target = p2.val() as usize;
+            if target < n && target != idx && kinds[target] != KIND_FREE {
+                kinds[target] = KIND_NODE;
+            }
+        }
+    }
+    kinds
+}
 
 /// Tracks the execution state of the WGPU compute pipeline.
 /// Aligned to 16 bytes for WebGPU `struct` compatibility.
@@ -115,6 +158,7 @@ impl WgpuExecutor {
             }
             let free_head = net.free_list.len() as u32;
             let active_nodes = net.nodes.len().saturating_sub(net.free_list.len()).max(1) as u32;
+            let slot_kinds = classify_slots(net);
 
             let arena_buf = gpu
                 .device
@@ -129,6 +173,14 @@ impl WgpuExecutor {
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Free List Buffer"),
                     contents: bytemuck::cast_slice(&free_list_storage),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                });
+
+            let slot_kind_buf = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Slot Kind Buffer"),
+                    contents: bytemuck::cast_slice(&slot_kinds),
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
                 });
 
@@ -165,6 +217,10 @@ impl WgpuExecutor {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: state_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: slot_kind_buf.as_entire_binding(),
                     },
                 ],
             });
@@ -247,6 +303,10 @@ impl WgpuExecutor {
                         binding: 2,
                         resource: state_buf.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: slot_kind_buf.as_entire_binding(),
+                    },
                 ],
             });
 
@@ -298,19 +358,50 @@ impl WgpuExecutor {
     }
 
     /// Deterministic CPU mirror of `reduce.wgsl` (`main` + `cycle_gc`) for environments
-    /// without a WGPU hardware adapter.
-    fn execute_cpu_fallback(net: &GNet) -> (GNet, GpuState) {
+    /// without a WGPU hardware adapter (also directly testable alongside GPU execution).
+    pub fn execute_cpu_fallback(net: &GNet) -> (GNet, GpuState) {
         let mut out_net = net.clone();
         let arena_len = out_net.nodes.len();
+        let mut slot_kinds = classify_slots(net);
         let mut total_interactions: u32 = 0;
 
         for _pass in 0..1000 {
             let mut pass_interactions: u32 = 0;
             for wire_idx in 0..arena_len {
+                if slot_kinds[wire_idx] != KIND_WIRE {
+                    continue;
+                }
                 let p1 = out_net.nodes[wire_idx].port1();
                 let p2 = out_net.nodes[wire_idx].port2();
+                if p1.0 == EMPTY_PORT || p2.0 == EMPTY_PORT {
+                    continue;
+                }
                 let tag1 = p1.tag();
                 let tag2 = p2.tag();
+
+                // Wait-free linear TAG_VAR wire-slot deposit
+                if (tag1 == TAG_VAR && tag2 != TAG_VAR) || (tag2 == TAG_VAR && tag1 != TAG_VAR) {
+                    let (var_port, other_port) = if tag1 == TAG_VAR { (p1, p2) } else { (p2, p1) };
+                    let v_slot = var_port.val() as usize;
+                    if v_slot >= arena_len || v_slot == wire_idx {
+                        continue;
+                    }
+                    if slot_kinds[v_slot] != KIND_VAR {
+                        continue;
+                    }
+                    out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                    slot_kinds[wire_idx] = KIND_FREE;
+                    out_net.free_list.push(wire_idx as u32);
+                    pass_interactions += 1;
+
+                    let prev = out_net.nodes[v_slot].port1;
+                    out_net.nodes[v_slot].port1 = other_port.0;
+                    if prev != EMPTY_PORT {
+                        out_net.nodes[v_slot].port2 = prev;
+                        slot_kinds[v_slot] = KIND_WIRE;
+                    }
+                    continue;
+                }
 
                 if tag1 >= TAG_CON && tag2 >= TAG_CON {
                     let idx1 = p1.val() as usize;
@@ -318,31 +409,69 @@ impl WgpuExecutor {
                     if idx1 >= arena_len || idx2 >= arena_len || (idx1 == wire_idx && idx2 == wire_idx) {
                         continue;
                     }
-                    out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                    pass_interactions += 1;
 
                     if tag1 == tag2 {
+                        out_net.nodes[wire_idx] =
+                            Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                        slot_kinds[wire_idx] = KIND_FREE;
+                        pass_interactions += 1;
                         let a1 = out_net.nodes[idx1].port1();
                         let a2 = out_net.nodes[idx1].port2();
                         let b1 = out_net.nodes[idx2].port1();
                         let b2 = out_net.nodes[idx2].port2();
                         out_net.nodes[idx1] = Node::new(a1, b1);
+                        slot_kinds[idx1] = KIND_WIRE;
                         out_net.nodes[idx2] = Node::new(a2, b2);
+                        slot_kinds[idx2] = KIND_WIRE;
                         out_net.free_list.push(wire_idx as u32);
-                    } else if out_net.free_list.len() >= 4 {
+                    } else if out_net.free_list.len() >= 9 {
+                        pass_interactions += 1;
                         let n1 = out_net.free_list.pop().unwrap();
                         let n2 = out_net.free_list.pop().unwrap();
                         let n3 = out_net.free_list.pop().unwrap();
                         let n4 = out_net.free_list.pop().unwrap();
-                        out_net.nodes[n1 as usize] = Node::new(Port::new(tag2, n3), Port::new(tag2, n4));
-                        out_net.nodes[n2 as usize] = Node::new(Port::new(tag2, n3), Port::new(tag2, n4));
-                        out_net.nodes[n3 as usize] = Node::new(Port::new(tag1, n1), Port::new(tag1, n2));
-                        out_net.nodes[n4 as usize] = Node::new(Port::new(tag1, n1), Port::new(tag1, n2));
-                        out_net.nodes[idx1] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                        out_net.nodes[idx2] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                        out_net.free_list.push(idx1 as u32);
-                        out_net.free_list.push(idx2 as u32);
-                        out_net.free_list.push(wire_idx as u32);
+                        let v11 = out_net.free_list.pop().unwrap();
+                        let v12 = out_net.free_list.pop().unwrap();
+                        let v21 = out_net.free_list.pop().unwrap();
+                        let v22 = out_net.free_list.pop().unwrap();
+                        let w4 = out_net.free_list.pop().unwrap();
+
+                        let a1 = out_net.nodes[idx1].port1();
+                        let a2 = out_net.nodes[idx1].port2();
+                        let b1 = out_net.nodes[idx2].port1();
+                        let b2 = out_net.nodes[idx2].port2();
+
+                        let empty_node = Node::new(Port(EMPTY_PORT), Port(EMPTY_PORT));
+                        out_net.nodes[v11 as usize] = empty_node;
+                        slot_kinds[v11 as usize] = KIND_VAR;
+                        out_net.nodes[v12 as usize] = empty_node;
+                        slot_kinds[v12 as usize] = KIND_VAR;
+                        out_net.nodes[v21 as usize] = empty_node;
+                        slot_kinds[v21 as usize] = KIND_VAR;
+                        out_net.nodes[v22 as usize] = empty_node;
+                        slot_kinds[v22 as usize] = KIND_VAR;
+
+                        out_net.nodes[n1 as usize] =
+                            Node::new(Port::new(TAG_VAR, v11), Port::new(TAG_VAR, v21));
+                        slot_kinds[n1 as usize] = KIND_NODE;
+                        out_net.nodes[n2 as usize] =
+                            Node::new(Port::new(TAG_VAR, v12), Port::new(TAG_VAR, v22));
+                        slot_kinds[n2 as usize] = KIND_NODE;
+                        out_net.nodes[n3 as usize] =
+                            Node::new(Port::new(TAG_VAR, v11), Port::new(TAG_VAR, v12));
+                        slot_kinds[n3 as usize] = KIND_NODE;
+                        out_net.nodes[n4 as usize] =
+                            Node::new(Port::new(TAG_VAR, v21), Port::new(TAG_VAR, v22));
+                        slot_kinds[n4 as usize] = KIND_NODE;
+
+                        out_net.nodes[idx1] = Node::new(Port::new(tag2, n1), a1);
+                        slot_kinds[idx1] = KIND_WIRE;
+                        out_net.nodes[idx2] = Node::new(Port::new(tag2, n2), a2);
+                        slot_kinds[idx2] = KIND_WIRE;
+                        out_net.nodes[wire_idx] = Node::new(Port::new(tag1, n3), b1);
+                        slot_kinds[wire_idx] = KIND_WIRE;
+                        out_net.nodes[w4 as usize] = Node::new(Port::new(tag1, n4), b2);
+                        slot_kinds[w4 as usize] = KIND_WIRE;
                     }
                 } else if tag1 >= TAG_CON && tag2 == TAG_NUM {
                     let idx1 = p1.val() as usize;
@@ -351,6 +480,7 @@ impl WgpuExecutor {
                         continue;
                     }
                     out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                    slot_kinds[wire_idx] = KIND_FREE;
                     if tag1 == TAG_OPR {
                         pass_interactions += 1;
                         out_net.nodes[idx1] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_NUM, num_val + 1));
@@ -367,6 +497,7 @@ impl WgpuExecutor {
                         continue;
                     }
                     out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                    slot_kinds[wire_idx] = KIND_FREE;
                     if tag2 == TAG_OPR {
                         pass_interactions += 1;
                         out_net.nodes[idx2] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_NUM, num_val + 1));
@@ -381,11 +512,29 @@ impl WgpuExecutor {
                     if target_idx >= arena_len {
                         continue;
                     }
-                    out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                    out_net.nodes[target_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                    let a1 = out_net.nodes[target_idx].port1();
+                    let a2 = out_net.nodes[target_idx].port2();
                     pass_interactions += 1;
-                    out_net.free_list.push(target_idx as u32);
-                    out_net.free_list.push(wire_idx as u32);
+
+                    if is_active_or_var(a1) {
+                        out_net.nodes[wire_idx] = Node::new(a1, Port::new(TAG_ERA, 0));
+                        slot_kinds[wire_idx] = KIND_WIRE;
+                    } else {
+                        out_net.nodes[wire_idx] =
+                            Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                        slot_kinds[wire_idx] = KIND_FREE;
+                        out_net.free_list.push(wire_idx as u32);
+                    }
+
+                    if is_active_or_var(a2) {
+                        out_net.nodes[target_idx] = Node::new(a2, Port::new(TAG_ERA, 0));
+                        slot_kinds[target_idx] = KIND_WIRE;
+                    } else {
+                        out_net.nodes[target_idx] =
+                            Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                        slot_kinds[target_idx] = KIND_FREE;
+                        out_net.free_list.push(target_idx as u32);
+                    }
                 }
             }
 
@@ -399,12 +548,16 @@ impl WgpuExecutor {
         for idx in 0..arena_len {
             let p1 = out_net.nodes[idx].port1();
             let p2 = out_net.nodes[idx].port2();
+            if p1.0 == EMPTY_PORT || p2.0 == EMPTY_PORT {
+                continue;
+            }
             if p1.tag() >= TAG_CON
                 && p2.tag() >= TAG_CON
                 && p1.val() as usize == idx
                 && p2.val() as usize == idx
             {
                 out_net.nodes[idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                slot_kinds[idx] = KIND_FREE;
                 out_net.free_list.push(idx as u32);
             }
         }
