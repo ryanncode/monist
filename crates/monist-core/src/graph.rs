@@ -493,6 +493,15 @@ impl GraphArena {
 
     /// Returns Strongly Connected Components for 0-weight edges using iterative Tarjan's algorithm.
     pub fn tarjan_scc(&self) -> Vec<Vec<usize>> {
+        self.tarjan_scc_filtered(true)
+    }
+
+    /// Returns Strongly Connected Components across all directed edges using iterative Tarjan's algorithm.
+    pub fn tarjan_scc_all_edges(&self) -> Vec<Vec<usize>> {
+        self.tarjan_scc_filtered(false)
+    }
+
+    fn tarjan_scc_filtered(&self, zero_weight_only: bool) -> Vec<Vec<usize>> {
         let n = self.vars.len();
         if n == 0 {
             return Vec::new();
@@ -500,7 +509,7 @@ impl GraphArena {
 
         let mut adj = vec![Vec::new(); n];
         for &(u, v, w, _) in &self.edges {
-            if w == 0 {
+            if !zero_weight_only || w == 0 {
                 adj[u].push(v);
             }
         }
@@ -851,13 +860,16 @@ impl GraphArena {
         result
     }
 
-    /// Evaluates the topological structure using a 3-tier solver:
-    /// 1. O(V+E) BFS potential solver for pure equality graphs (`Eq`/`Mem`/`QPair`/`QProj*`).
+    /// Evaluates the topological structure using a per-scope 3-tier solver
+    /// (matching Lean's `evaluateClausePartitioned`):
+    /// 1. O(V+E) BFS potential solver for pure equality scopes (`Eq`/`Mem`/`QPair`/`QProj*`).
     /// 2. O(V+E) Tarjan 0-weight SCC contraction + Kahn DAG shortest path.
     /// 3. Checked i64 Bellman-Ford fallback with exact closed negative-cycle extraction.
     ///
-    /// Both positive witnesses and negative cycles are checked by total O(E) verifiers
-    /// matching Lean's `verifyWitness` / `verifyNegativeCycle`.
+    /// Partitioning by quantifier scope ensures a single directed edge (`<`, `App`, `Lam`)
+    /// in one scope does not disable Fast Path 1 in unrelated scopes. Both positive witnesses
+    /// and negative cycles are checked by total O(E) verifiers matching Lean's
+    /// `verifyWitness` / `verifyNegativeCycle`.
     pub fn evaluate_topology(&mut self) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
         self.last_cycle_edges.clear();
         let n = self.vars.len();
@@ -865,27 +877,136 @@ impl GraphArena {
             return Ok((Vec::new(), self.sc_actions.clone(), true, true));
         }
 
+        let all_intra_scope = self
+            .edges
+            .iter()
+            .all(|&(u, v, _, _)| self.vars[u].1 == self.vars[v].1);
+
+        if all_intra_scope {
+            let mut scope_nodes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            for (i, sv) in self.vars.iter().enumerate() {
+                scope_nodes.entry(sv.1).or_default().push(i);
+            }
+
+            if scope_nodes.len() > 1 {
+                let mut scope_edges: BTreeMap<usize, Vec<(usize, usize, i32, bool)>> =
+                    BTreeMap::new();
+                for &(u, v, w, in_comp) in &self.edges {
+                    scope_edges
+                        .entry(self.vars[u].1)
+                        .or_default()
+                        .push((u, v, w, in_comp));
+                }
+
+                let mut combined_depths = vec![0i32; n];
+                for (scope, global_nodes) in scope_nodes {
+                    let mut sub = GraphArena::new();
+                    let mut global_to_local: HashMap<usize, usize> =
+                        HashMap::with_capacity(global_nodes.len());
+                    for &g_idx in &global_nodes {
+                        let l_idx = sub.add_var(self.vars[g_idx].clone());
+                        global_to_local.insert(g_idx, l_idx);
+                    }
+                    if let Some(edges) = scope_edges.get(&scope) {
+                        for &(u, v, w, in_comp) in edges {
+                            let lu = global_to_local[&u];
+                            let lv = global_to_local[&v];
+                            sub.edges.push((lu, lv, w, in_comp));
+                        }
+                    }
+
+                    match sub.evaluate_single_partition() {
+                        Ok(local_d) => {
+                            for (l_idx, &g_idx) in global_nodes.iter().enumerate() {
+                                combined_depths[g_idx] = local_d[l_idx];
+                            }
+                        }
+                        Err((err_msg, local_cycle)) => {
+                            if !local_cycle.is_empty() {
+                                let mapped: Vec<(usize, usize, i32)> = local_cycle
+                                    .into_iter()
+                                    .map(|(lu, lv, w)| (global_nodes[lu], global_nodes[lv], w))
+                                    .collect();
+                                if !self.verify_negative_cycle(&mapped) {
+                                    return Err(
+                                        "Internal solver error: partitioned negative cycle failed verification"
+                                            .to_string(),
+                                    );
+                                }
+                                self.last_cycle_edges = mapped.clone();
+                                return Err(self.format_collision(&mapped));
+                            }
+                            return Err(err_msg);
+                        }
+                    }
+                }
+
+                if !self.verify_witness(&combined_depths) {
+                    return Err(
+                        "Internal solver error: partitioned witness failed verification"
+                            .to_string(),
+                    );
+                }
+                let (is_nfp, is_nfi) = self.classify_subsystems(&combined_depths);
+                return Ok((combined_depths, self.sc_actions.clone(), is_nfp, is_nfi));
+            }
+        }
+
+        match self.evaluate_single_partition() {
+            Ok(d) => {
+                if !self.verify_witness(&d) {
+                    return Err("Internal solver error: witness failed verification".to_string());
+                }
+                let (is_nfp, is_nfi) = self.classify_subsystems(&d);
+                Ok((d, self.sc_actions.clone(), is_nfp, is_nfi))
+            }
+            Err((err_msg, cycle)) => {
+                if !cycle.is_empty() {
+                    if !self.verify_negative_cycle(&cycle) {
+                        return Err(
+                            "Internal solver error: negative cycle failed verification".to_string(),
+                        );
+                    }
+                    self.last_cycle_edges = cycle.clone();
+                    Err(self.format_collision(&cycle))
+                } else {
+                    Err(err_msg)
+                }
+            }
+        }
+    }
+
+    /// Evaluates a single scope partition using the 3-tier solver (BFS -> Tarjan+Kahn -> Bellman-Ford).
+    fn evaluate_single_partition(&self) -> Result<Vec<i32>, (String, Vec<(usize, usize, i32)>)> {
+        let n = self.vars.len();
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+
         // Fast Path 1: O(V+E) BFS potential walk when all constraints are bidirectional equalities
         if self.all_edges_bidirectional() {
             match self.solve_equality_bfs() {
                 Ok(d) => {
                     if !self.verify_witness(&d) {
-                        return Err("Internal solver error: BFS witness failed verification".to_string());
+                        return Err((
+                            "Internal solver error: BFS witness failed verification".to_string(),
+                            Vec::new(),
+                        ));
                     }
-                    let (is_nfp, is_nfi) = self.classify_subsystems(&d);
-                    return Ok((d, self.sc_actions.clone(), is_nfp, is_nfi));
+                    return Ok(d);
                 }
                 Err(BfsError::Overflow(msg)) => {
-                    return Err(msg);
+                    return Err((msg, Vec::new()));
                 }
                 Err(BfsError::NegativeCycle(cycle)) => {
                     if !self.verify_negative_cycle(&cycle) {
-                        return Err(
-                            "Internal solver error: BFS negative cycle failed verification".to_string(),
-                        );
+                        return Err((
+                            "Internal solver error: BFS negative cycle failed verification"
+                                .to_string(),
+                            Vec::new(),
+                        ));
                     }
-                    self.last_cycle_edges = cycle.clone();
-                    return Err(self.format_collision(&cycle));
+                    return Err((String::new(), cycle));
                 }
             }
         }
@@ -942,9 +1063,9 @@ impl GraphArena {
                     if let Some(neighbors) = adj.get(&u) {
                         for &(v, w) in neighbors {
                             let dv = *c_d.get(&v).unwrap_or(&0);
-                            let cand = du
-                                .checked_add(w as i64)
-                                .ok_or_else(|| "Numeric overflow in DAG shortest path".to_string())?;
+                            let cand = du.checked_add(w as i64).ok_or_else(|| {
+                                ("Numeric overflow in DAG shortest path".to_string(), Vec::new())
+                            })?;
                             if cand < dv {
                                 c_d.insert(v, cand);
                             }
@@ -955,13 +1076,16 @@ impl GraphArena {
                 let mut d = vec![0i32; n];
                 for i in 0..n {
                     let val = *c_d.get(&reps[i]).unwrap_or(&0);
-                    d[i] = i32::try_from(val)
-                        .map_err(|_| "Numeric overflow converting witness depth".to_string())?;
+                    d[i] = i32::try_from(val).map_err(|_| {
+                        (
+                            "Numeric overflow converting witness depth".to_string(),
+                            Vec::new(),
+                        )
+                    })?;
                 }
 
                 if self.verify_witness(&d) {
-                    let (is_nfp, is_nfi) = self.classify_subsystems(&d);
-                    return Ok((d, self.sc_actions.clone(), is_nfp, is_nfi));
+                    return Ok(d);
                 }
             }
         }
@@ -973,9 +1097,9 @@ impl GraphArena {
         for _ in 0..n.saturating_sub(1) {
             let mut changed = false;
             for &(u, v, w, _) in &self.edges {
-                let cand = d[u]
-                    .checked_add(w as i64)
-                    .ok_or_else(|| "Numeric overflow in Bellman-Ford".to_string())?;
+                let cand = d[u].checked_add(w as i64).ok_or_else(|| {
+                    ("Numeric overflow in Bellman-Ford".to_string(), Vec::new())
+                })?;
                 if cand < d[v] {
                     d[v] = cand;
                     p[v] = Some((u, w));
@@ -989,9 +1113,12 @@ impl GraphArena {
 
         let mut collision_vertex = None;
         for &(u, v, w, _) in &self.edges {
-            let cand = d[u]
-                .checked_add(w as i64)
-                .ok_or_else(|| "Numeric overflow in Bellman-Ford cycle check".to_string())?;
+            let cand = d[u].checked_add(w as i64).ok_or_else(|| {
+                (
+                    "Numeric overflow in Bellman-Ford cycle check".to_string(),
+                    Vec::new(),
+                )
+            })?;
             if cand < d[v] {
                 d[v] = cand;
                 p[v] = Some((u, w));
@@ -1028,27 +1155,31 @@ impl GraphArena {
 
             cycle.reverse();
             if !self.verify_negative_cycle(&cycle) {
-                return Err(
+                return Err((
                     "Internal solver error: Bellman-Ford negative cycle failed verification"
                         .to_string(),
-                );
+                    Vec::new(),
+                ));
             }
-            self.last_cycle_edges = cycle.clone();
-            return Err(self.format_collision(&cycle));
+            return Err((String::new(), cycle));
         }
 
         let mut d_i32 = Vec::with_capacity(n);
         for val in d {
-            d_i32.push(
-                i32::try_from(val)
-                    .map_err(|_| "Numeric overflow converting Bellman-Ford depth".to_string())?,
-            );
+            d_i32.push(i32::try_from(val).map_err(|_| {
+                (
+                    "Numeric overflow converting Bellman-Ford depth".to_string(),
+                    Vec::new(),
+                )
+            })?);
         }
         if !self.verify_witness(&d_i32) {
-            return Err("Internal solver error: Bellman-Ford witness failed verification".to_string());
+            return Err((
+                "Internal solver error: Bellman-Ford witness failed verification".to_string(),
+                Vec::new(),
+            ));
         }
-        let (is_nfp, is_nfi) = self.classify_subsystems(&d_i32);
-        Ok((d_i32, self.sc_actions.clone(), is_nfp, is_nfi))
+        Ok(d_i32)
     }
 
     /// Extract Minimal Conflict Clauses for Vector Superposition (IDL Masking).
@@ -1353,5 +1484,64 @@ mod negative_control_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_per_scope_partitioning_isolates_directed_edges_and_cycles() {
+        // Scope 0: pure bidirectional equality/membership chain (uses Fast Path 1 BFS)
+        // Scope 1: directed `<` constraint (non-bidirectional)
+        let mut arena = FormulaArena::new();
+        let xy = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free("x".into()),
+            Var::Free("y".into()),
+        )));
+        let yz = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free("y".into()),
+            Var::Free("z".into()),
+        )));
+        let scope0 = arena.add(Formula::Conj(xy, yz));
+
+        let lt_ab = arena.add(Formula::Atom(Atomic::Lt(
+            Var::Free("a".into()),
+            Var::Free("b".into()),
+        )));
+        let scope1 = arena.add(Formula::Univ(1, "u".into(), lt_ab));
+
+        let root = arena.add(Formula::Conj(scope0, scope1));
+        let mut g = GraphArena::from_formula(
+            &arena,
+            root,
+            &EvalConfig::strict(),
+            &ResourceBudget::default(),
+        )
+        .unwrap();
+        assert!(!g.all_edges_bidirectional(), "global graph contains directed edge");
+        let (depths, _, _, _) = g.evaluate_topology().expect("mixed-scope graph must stratify");
+        assert!(g.verify_witness(&depths));
+        let ix = g.var_to_idx[&ScopedVar(Var::Free("x".into()), 0)];
+        let iz = g.var_to_idx[&ScopedVar(Var::Free("z".into()), 0)];
+        let ia = g.var_to_idx[&ScopedVar(Var::Free("a".into()), 1)];
+        let ib = g.var_to_idx[&ScopedVar(Var::Free("b".into()), 1)];
+        assert_eq!(depths[iz] - depths[ix], 2);
+        assert!(depths[ia] <= depths[ib] - 1);
+
+        // Now add a negative cycle exclusively inside scope 1 and verify global cycle mapping
+        let lt_ba = arena.add(Formula::Atom(Atomic::Lt(
+            Var::Free("b".into()),
+            Var::Free("a".into()),
+        )));
+        let bad_scope1 = arena.add(Formula::Conj(lt_ab, lt_ba));
+        let bad_univ = arena.add(Formula::Univ(1, "u".into(), bad_scope1));
+        let bad_root = arena.add(Formula::Conj(scope0, bad_univ));
+        let mut g_bad = GraphArena::from_formula(
+            &arena,
+            bad_root,
+            &EvalConfig::strict(),
+            &ResourceBudget::default(),
+        )
+        .unwrap();
+        let err = g_bad.evaluate_topology().expect_err("scope 1 contradiction must fail");
+        assert!(err.contains("Extensionality Collision"));
+        assert!(g_bad.verify_negative_cycle(&g_bad.last_cycle_edges));
     }
 }

@@ -7,6 +7,7 @@ pub struct ResourceBudget {
     pub max_depth: usize,
     pub max_ast_nodes: usize,
     pub max_graph_edges: usize,
+    pub max_mcm_vertices: usize,
 }
 
 impl Default for ResourceBudget {
@@ -17,6 +18,7 @@ impl Default for ResourceBudget {
             max_depth: 500,
             max_ast_nodes: 20_000,
             max_graph_edges: 50_000,
+            max_mcm_vertices: 512,
         }
     }
 }
