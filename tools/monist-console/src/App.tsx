@@ -20,7 +20,7 @@ interface GraphNodeDto {
   id: number;
   label: string;
   scope: number;
-  depth: number | null;
+  depth?: number | null;
   scc: number;
   in_cycle: boolean;
 }
@@ -80,7 +80,14 @@ const QuartoNavbar = () => {
     >
       <nav className="navbar navbar-expand-lg" data-bs-theme="light">
         <div className="navbar-container container-fluid px-3 px-lg-5">
-          <button className="navbar-toggler" type="button" onClick={() => setIsOpen(!isOpen)}>
+          <button
+            className="navbar-toggler"
+            type="button"
+            onClick={() => setIsOpen(!isOpen)}
+            aria-controls="navbarCollapse"
+            aria-expanded={isOpen}
+            aria-label="Toggle navigation"
+          >
             <span className="navbar-toggler-icon"></span>
           </button>
           <div className="navbar-brand-container mx-auto">
@@ -108,47 +115,55 @@ const QuartoNavbar = () => {
   );
 };
 
+const hasFiniteDepth = (d: number | null | undefined): d is number =>
+  typeof d === 'number' && Number.isFinite(d);
+
 // Live ReactFlow topology view driven directly by WASM GraphArena nodes/edges
 const GraphView = ({ stats }: { stats: EvalStats | null }) => {
-  const { flowNodes, flowEdges } = useMemo(() => {
+  const { flowNodes, flowEdges, graphKey } = useMemo(() => {
     if (!stats || stats.error || !stats.nodes) {
-      return { flowNodes: [] as Node[], flowEdges: [] as Edge[] };
+      return { flowNodes: [] as Node[], flowEdges: [] as Edge[], graphKey: 'empty' };
     }
 
-    // Group nodes by depth (or circular layout when UNSAT / no depth assignment)
+    // Group nodes by depth (or elliptical layout when UNSAT / no depth assignment)
     const byLevel = new Map<number, GraphNodeDto[]>();
-    const hasDepths = stats.nodes.some(n => n.depth !== null);
+    const hasDepths = stats.nodes.some(n => hasFiniteDepth(n.depth));
 
     if (hasDepths) {
       for (const n of stats.nodes) {
-        const lvl = n.depth ?? 0;
-        const arr = byLevel.get(lvl) ?? [];
-        arr.push(n);
-        byLevel.set(lvl, arr);
+        if (hasFiniteDepth(n.depth)) {
+          const arr = byLevel.get(n.depth) ?? [];
+          arr.push(n);
+          byLevel.set(n.depth, arr);
+        }
       }
     }
 
-    const total = Math.max(stats.nodes.length, 1);
-    const radius = Math.max(90, total * 28);
+    const unlayered = stats.nodes.filter(n => !hasFiniteDepth(n.depth));
+    const totalUnlayered = Math.max(unlayered.length, 1);
+    const radiusX = Math.max(160, totalUnlayered * 42);
+    const radiusY = Math.max(100, totalUnlayered * 26);
 
-    const nodes: Node[] = stats.nodes.map((n, idx) => {
+    const nodes: Node[] = stats.nodes.map((n) => {
       let x = 0;
       let y = 0;
-      if (hasDepths && n.depth !== null) {
+      if (hasDepths && hasFiniteDepth(n.depth)) {
         const peers = byLevel.get(n.depth) ?? [n];
         const col = peers.findIndex(p => p.id === n.id);
-        x = (col - (peers.length - 1) / 2) * 160 + 200;
+        x = (col - (peers.length - 1) / 2) * 180 + 220;
         y = -n.depth * 100 + 220;
       } else {
-        const angle = (2 * Math.PI * idx) / total - Math.PI / 2;
-        x = Math.cos(angle) * radius + 220;
-        y = Math.sin(angle) * radius + 160;
+        const uIdx = Math.max(0, unlayered.findIndex(u => u.id === n.id));
+        const angle = (2 * Math.PI * uIdx) / totalUnlayered - Math.PI / 2;
+        x = Math.cos(angle) * radiusX + 240;
+        y = Math.sin(angle) * radiusY + 180;
       }
 
-      const depthTag = n.depth !== null ? `d=${n.depth}` : 'cyclic';
+      const depthTag = hasFiniteDepth(n.depth) ? `d=${n.depth}` : 'cyclic';
       return {
         id: String(n.id),
         position: { x, y },
+        zIndex: n.in_cycle ? 10 : 1,
         data: { label: `${n.label} (${depthTag}, SCC#${n.scc})` },
         style: {
           border: n.in_cycle ? '2px solid #d32f2f' : '1.5px solid #111111',
@@ -184,7 +199,8 @@ const GraphView = ({ stats }: { stats: EvalStats | null }) => {
       },
     }));
 
-    return { flowNodes: nodes, flowEdges: edges };
+    const key = `${stats.isStratified ? '1' : '0'}:${nodes.map(n => `${n.id}@${n.data.label}`).join(',')}:${edges.map(e => e.id).join(',')}`;
+    return { flowNodes: nodes, flowEdges: edges, graphKey: key };
   }, [stats]);
 
   if (!stats) {
@@ -211,9 +227,11 @@ const GraphView = ({ stats }: { stats: EvalStats | null }) => {
         <p style={{ color: '#666', fontStyle: 'italic' }}>No variables extracted.</p>
       ) : (
         <ReactFlow
+          key={graphKey}
           nodes={flowNodes}
           edges={flowEdges}
           fitView
+          fitViewOptions={{ padding: 0.25 }}
           nodesConnectable={false}
           elementsSelectable
         >
@@ -224,10 +242,10 @@ const GraphView = ({ stats }: { stats: EvalStats | null }) => {
       <div
         style={{
           position: 'absolute',
-          bottom: '10px',
+          top: '10px',
           right: '15px',
           color: isStable ? 'var(--mono-black)' : 'var(--mono-red)',
-          background: 'rgba(255,255,255,0.9)',
+          background: 'rgba(255,255,255,0.92)',
           padding: '2px 8px',
           border: `1px solid ${isStable ? '#111' : '#d32f2f'}`,
           fontSize: '0.75rem',
@@ -276,7 +294,7 @@ const CHALLENGES: TacticalChallenge[] = [
     starterFormula: 'QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)',
     verify: (q, s) => {
       if (!q.includes('QPair') || s.isStratified !== true || !s.nodes || s.nodes.length < 3) return false;
-      const depths = s.nodes.map(n => n.depth).filter((d): d is number => d !== null);
+      const depths = s.nodes.map(n => n.depth).filter(hasFiniteDepth);
       return depths.length >= 3 && depths.every(d => d === depths[0]);
     },
   },
@@ -505,6 +523,8 @@ export default function App() {
               <div className="editor-sidebar">
                 <div className="editor-section">
                   <textarea
+                    id="formula-query-input"
+                    name="formulaQuery"
                     className="query-input"
                     value={query}
                     onChange={handleQueryChange}
@@ -567,6 +587,8 @@ export default function App() {
                 >
                   <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
                     <input
+                      id="toggle-sc-bedrock"
+                      name="useSCBedrock"
                       type="checkbox"
                       checked={useSCBedrock}
                       onChange={e => setUseSCBedrock(e.target.checked)}
@@ -575,6 +597,8 @@ export default function App() {
                   </label>
                   <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
                     <input
+                      id="toggle-trace-topology"
+                      name="traceTopology"
                       type="checkbox"
                       checked={traceTopology}
                       onChange={e => setTraceTopology(e.target.checked)}
@@ -587,6 +611,8 @@ export default function App() {
                   >
                     <span>SC Constants:</span>
                     <input
+                      id="sc-constants-input"
+                      name="scConstants"
                       type="text"
                       value={scConstants}
                       disabled={!useSCBedrock}
@@ -759,7 +785,7 @@ export default function App() {
           {appMode === 'checker' && (
             <div className="dashboard-card panel-card">
               <h3>Tactical Challenges</h3>
-              <ul className="tutorial-list">
+              <div className="tutorial-list">
                 {CHALLENGES.map((chal, i) => (
                   <button
                     key={i}
@@ -772,7 +798,7 @@ export default function App() {
                     {completedChallenges[i] ? `✓ ${chal.title}` : chal.title}
                   </button>
                 ))}
-              </ul>
+              </div>
             </div>
           )}
         </div>

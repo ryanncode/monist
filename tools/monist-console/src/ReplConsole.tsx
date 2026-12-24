@@ -304,38 +304,38 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
 
         {/* Terminal Window */}
         <div className="repl-terminal">
-          <div className="repl-history" ref={historyRef}>
-            {history.map((entry, i) => (
-              <div key={i} className={`repl-line repl-${entry.type}`}>
-                {entry.text}
-              </div>
-            ))}
-            <div ref={endOfLogRef} />
+          <div className="repl-history-wrap">
+            <div className="repl-history" ref={historyRef}>
+              {history.map((entry, i) => (
+                <div key={i} className={`repl-line repl-${entry.type}`}>
+                  {entry.text}
+                </div>
+              ))}
+              <div ref={endOfLogRef} />
+            </div>
+
+            {/* Top-Right Scroll Button */}
+            <button
+              type="button"
+              className="repl-scroll-btn repl-scroll-up"
+              onClick={() => historyRef.current?.scrollBy({ top: -150, behavior: 'smooth' })}
+              aria-label="Scroll log up"
+              title="Scroll Up"
+            >
+              ▲
+            </button>
+
+            {/* Bottom-Right Scroll Button */}
+            <button
+              type="button"
+              className="repl-scroll-btn repl-scroll-down"
+              onClick={() => historyRef.current?.scrollBy({ top: 150, behavior: 'smooth' })}
+              aria-label="Scroll log down"
+              title="Scroll Down"
+            >
+              ▼
+            </button>
           </div>
-
-          {/* Top-Right Scroll Button */}
-          <button
-            type="button"
-            onClick={() => historyRef.current?.scrollBy({ top: -150, behavior: 'smooth' })}
-            style={{ position: 'absolute', top: '15px', right: '12px', background: 'transparent', border: '1px solid #ccc', color: '#666', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '11px', borderRadius: '2px', zIndex: 10 }}
-            onMouseEnter={e => { e.currentTarget.style.background = '#000'; e.currentTarget.style.color = '#fff'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#666'; }}
-            title="Scroll Up"
-          >
-            ▲
-          </button>
-
-          {/* Bottom-Right Scroll Button */}
-          <button
-            type="button"
-            onClick={() => historyRef.current?.scrollBy({ top: 150, behavior: 'smooth' })}
-            style={{ position: 'absolute', bottom: '15px', right: '12px', background: 'transparent', border: '1px solid #ccc', color: '#666', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '11px', borderRadius: '2px', zIndex: 10 }}
-            onMouseEnter={e => { e.currentTarget.style.background = '#000'; e.currentTarget.style.color = '#fff'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#666'; }}
-            title="Scroll Down"
-          >
-            ▼
-          </button>
 
           {/* Quick-Tactic Palette */}
           <div className="tactic-palette">
@@ -355,6 +355,8 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
           <form onSubmit={onSubmit} className="repl-input-form">
             <span className="repl-prompt">ITP&gt;</span>
             <input
+              id="repl-command-input"
+              name="replCommand"
               ref={inputRef}
               type="text"
               className="repl-input-field"
@@ -373,7 +375,7 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
                 Cancel
               </button>
             ) : (
-              <div style={{ display: 'flex', gap: '4px' }}>
+              <div className="repl-session-actions">
                 <button
                   type="button"
                   onClick={exportSessionFile}
@@ -405,6 +407,8 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
             )}
           </form>
           <input
+            id="repl-session-file"
+            name="replSessionFile"
             ref={fileInputRef}
             type="file"
             accept=".json,application/json"
