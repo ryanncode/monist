@@ -36,6 +36,8 @@ const STARTER_PROOFS = [
   { name: 'Subset Transitivity', cmd: 'theorem SubsetTrans forall A B C z . ((z in A -> z in B) /\\ (z in B -> z in C)) -> (z in A -> z in C)' },
 ];
 
+const STORAGE_KEY = 'monist_itp_session_v1';
+
 const QUICK_TACTICS = [
   'intro', 'split', 'apply', 'exact', 'destruct', 'stratify', 'refl', 'simp', 'rw', 'have', 'cut', 'elevate', 'sc_cut', 'collapse_loop', 'schonfinkel', 'qed'
 ];
@@ -51,6 +53,8 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
   const historyRef = useRef<HTMLDivElement>(null);
   const endOfLogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const restoredRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (historyRef.current) {
@@ -68,7 +72,33 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
       if (e.data.error) {
         setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
       }
+      if (typeof e.data.sessionJson === 'string') {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, e.data.sessionJson);
+        } catch {
+          // Ignore storage quota or private-browsing errors
+        }
+      }
       setProofState(e.data.state || null);
+    } else if (e.data.type === 'REPL_SESSION_EXPORT') {
+      const jsonStr = typeof e.data.json === 'string' ? e.data.json : '';
+      try {
+        window.localStorage.setItem(STORAGE_KEY, jsonStr);
+      } catch {
+        // Ignore storage errors
+      }
+      if (e.data.download && jsonStr) {
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'monist-session.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setHistory(prev => [...prev, { type: 'output', text: 'Session exported to monist-session.json (and saved to browser storage).' }]);
+      }
     } else if (e.data.type === 'REPL_ERROR') {
       setHistory(prev => [...prev, { type: 'error', text: e.data.error }]);
     }
@@ -77,10 +107,59 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
   useEffect(() => {
     const worker = workerRef.current;
     worker?.addEventListener('message', handleWorkerMessage);
+    if (worker && !restoredRef.current) {
+      restoredRef.current = true;
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          worker.postMessage({
+            id: Math.random().toString(),
+            type: 'REPL_IMPORT_SESSION',
+            json: saved,
+            silent: true,
+          });
+          setHistory(prev => [...prev, { type: 'output', text: 'Restored saved ITP session from browser storage.' }]);
+        }
+      } catch {
+        // Ignore localStorage access errors
+      }
+    }
     return () => {
       worker?.removeEventListener('message', handleWorkerMessage);
     };
   }, [workerRef, handleWorkerMessage]);
+
+  const exportSessionFile = () => {
+    setIsEvaluating(true);
+    workerRef.current?.postMessage({
+      id: Math.random().toString(),
+      type: 'REPL_EXPORT_SESSION',
+      download: true,
+    });
+  };
+
+  const triggerLoadSessionFile = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleSessionFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      if (!content) return;
+      setIsEvaluating(true);
+      workerRef.current?.postMessage({
+        id: Math.random().toString(),
+        type: 'REPL_IMPORT_SESSION',
+        json: content,
+        silent: false,
+      });
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const executeCommandLine = (cmdStr: string) => {
     const trimmed = cmdStr.trim();
@@ -90,54 +169,13 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
       onCommandExecuted(trimmed);
     }
 
-    if (trimmed === 'help') {
-      setHistory(prev => [
-        ...prev,
-        { type: 'output', text: 'Logical Operators Syntax:' },
-        { type: 'output', text: '  -> | →                  Implication' },
-        { type: 'output', text: '  <-> | ↔                 IFF (If and only if)' },
-        { type: 'output', text: '  forall | ∀              Universal Quantifier (. or ,)' },
-        { type: 'output', text: '  exists | ∃              Existential Quantifier (. or ,)' },
-        { type: 'output', text: '  /\\ | & | ∧              Conjunction (AND)' },
-        { type: 'output', text: '  \\/ | ∨                  Disjunction (OR)' },
-        { type: 'output', text: '  ~ | ¬                   Negation (NOT)' },
-        { type: 'output', text: '  e | in | ∈              Set Membership' },
-        { type: 'output', text: '  subset | ⊆              Set Inclusion' },
-        { type: 'output', text: '  = / <                   Equality / Strict Stratum Order' },
-        { type: 'output', text: '  {x | P} / {a, b}        Comprehension / Finite Set Literal' },
-        { type: 'output', text: '  QPair(p, x, y)          Quine Flat Ordered Pair (+ QProj1/QProj2)' },
-        { type: 'output', text: '' },
-        { type: 'output', text: 'Commands & Proof Management:' },
-        { type: 'output', text: '  theorem <name> <formula>      Start a new proof' },
-        { type: 'output', text: '  assume <name> <formula>       Add a named axiom' },
-        { type: 'output', text: '  deff <name>(<args>) := <form> Define a verified stratifiable macro' },
-        { type: 'output', text: '  show_goal                     Show the current goal state' },
-        { type: 'output', text: '  qed                           Complete and register verified proof' },
-        { type: 'output', text: '  abort                         Abort current proof' },
-        { type: 'output', text: '  eval / eval_strict <formula>  Evaluate formula (default SC / strict NF)' },
-        { type: 'output', text: '  check_strat <formula>         Certify weak stratification' },
-        { type: 'output', text: '' },
-        { type: 'output', text: 'Deduction & Topological Tactics (20):' },
-        { type: 'output', text: '  intro [name]                  Introduce implication premise or universal var' },
-        { type: 'output', text: '  exact <name>                  Close matching goal (alpha-eq)' },
-        { type: 'output', text: '  apply <name>                  Backward chaining on implication' },
-        { type: 'output', text: '  split                         Split conjunction into subgoals' },
-        { type: 'output', text: '  left / right                  Select disjunction branch' },
-        { type: 'output', text: '  destruct <name> [n1] [n2]     Deconstruct conjunction or disjunction' },
-        { type: 'output', text: '  rw | rewrite <name>           Equality rewrite substitution' },
-        { type: 'output', text: '  simp                          Normalize negations in target & context' },
-        { type: 'output', text: '  cut <formula>                 Topologically-gated cut (intercepts collisions)' },
-        { type: 'output', text: '  have <name> <formula>         Prove intermediate lemma to context' },
-        { type: 'output', text: '  focus_hyp <name>              Move hypothesis to top of context' },
-        { type: 'output', text: '  defer                         Rotate active goal to end of queue' },
-        { type: 'output', text: '  stratify                      Certify weak stratification (closes admissibility goals)' },
-        { type: 'output', text: '  refl                          Sound congruence closure on positive ctx equalities' },
-        { type: 'output', text: '  elevate [var]                 Apply T-functor shift (x ↦ x_iota)' },
-        { type: 'output', text: '  sc_cut <var>                  Register Strongly Cantorian constant into bedrock' },
-        { type: 'output', text: '  collapse_loop                 Soundly contract positive ctx equality SCCs' },
-        { type: 'output', text: '  schonfinkel                   Compile target to SKI combinator term' },
-        { type: 'output', text: '  step                          Geometric check on active target' },
-      ]);
+    const head = trimmed.split(/\s+/)[0];
+    if (head === 'save_session') {
+      exportSessionFile();
+      return;
+    }
+    if (head === 'load_session') {
+      triggerLoadSessionFile();
       return;
     }
 
@@ -172,6 +210,11 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
   };
 
   const resetSession = () => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     workerRef.current?.postMessage({
       id: Math.random().toString(),
       type: 'REPL_RESET'
@@ -179,7 +222,7 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
     setHistory([
       { type: 'output', text: '=== Monist Interactive Theorem Prover (ITP) ===' },
       { type: 'output', text: 'Type "help" for syntax reference, or click a 1-Click Starter Proof above.' },
-      { type: 'output', text: 'Session reset to default.' }
+      { type: 'output', text: 'Session reset to default (saved browser state cleared).' }
     ]);
     setProofState(null);
     setInputValue('');
@@ -330,17 +373,44 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
                 Cancel
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={resetSession}
-                className="btn-secondary rounded-0"
-                style={{ padding: '0.4rem 0.8rem', backgroundColor: '#f0f0f0', borderColor: '#ccc', color: '#333', minWidth: '70px' }}
-                title="Reset proof state and session back to default"
-              >
-                Reset
-              </button>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={exportSessionFile}
+                  className="btn-secondary rounded-0"
+                  style={{ padding: '0.4rem 0.6rem', backgroundColor: '#f0f0f0', borderColor: '#ccc', color: '#333', fontSize: '0.8rem' }}
+                  title="Export current ITP session to JSON"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerLoadSessionFile}
+                  className="btn-secondary rounded-0"
+                  style={{ padding: '0.4rem 0.6rem', backgroundColor: '#f0f0f0', borderColor: '#ccc', color: '#333', fontSize: '0.8rem' }}
+                  title="Load an ITP session from JSON"
+                >
+                  Load
+                </button>
+                <button
+                  type="button"
+                  onClick={resetSession}
+                  className="btn-secondary rounded-0"
+                  style={{ padding: '0.4rem 0.6rem', backgroundColor: '#f0f0f0', borderColor: '#ccc', color: '#333', fontSize: '0.8rem' }}
+                  title="Reset proof state and session back to default"
+                >
+                  Reset
+                </button>
+              </div>
             )}
           </form>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleSessionFileChange}
+            style={{ display: 'none' }}
+          />
         </div>
 
         <SyntaxToolkit onInsert={(code) => setInputValue(prev => prev + code)} />

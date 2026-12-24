@@ -241,26 +241,51 @@ const GraphView = ({ stats }: { stats: EvalStats | null }) => {
   );
 };
 
-const CHALLENGES = [
+interface TacticalChallenge {
+  title: string;
+  desc: string;
+  starterFormula: string;
+  verify: (query: string, stats: EvalStats, useSCBedrock: boolean, smtWitness: string | null) => boolean;
+}
+
+const CHALLENGES: TacticalChallenge[] = [
   {
     title: 'Level 1: Universal Set SC Bedrock',
     desc: 'Evaluate `V in V` with SC-Bedrock enabled, then uncheck SC-Bedrock to switch to strict pure Quine NF and observe the Extensionality Collision.',
+    starterFormula: 'V in V',
+    verify: (q, s, useSC) =>
+      /\bV\s*(in|∈|e)\s*V\b/.test(q) && !useSC && s.isStratified === false && (s.iterations ?? -1) === 0,
   },
   {
     title: 'Level 2: The Extensionality Trap',
     desc: 'Evaluate `{x | ~(x in x)} in {x | ~(x in x)}` and inspect the Graph View to see the red -1 self-loop that halts evaluation at 0 safe iterations.',
+    starterFormula: '{x | ~(x in x)} in {x | ~(x in x)}',
+    verify: (q, s) =>
+      q.includes('{') && s.isStratified === false && (s.iterations ?? -1) === 0 && Boolean(s.nodes?.some(n => n.in_cycle)),
   },
   {
     title: 'Level 3: Comprehension Boundary Protection',
     desc: 'Even when `V` is declared in SC-Bedrock, evaluate `{V | V in V}` to verify that comprehension interiors remain strictly stratified.',
+    starterFormula: '{V | V in V}',
+    verify: (q, s, useSC) =>
+      /\{\s*V\s*\|/.test(q) && useSC && s.isStratified === false,
   },
   {
     title: 'Level 4: Quine Type-Level Ordered Pairs',
     desc: 'Compare Kuratowski pairs `{{x}, {x, y}} = {{a}, {a, b}}` against Quine flat pairs `QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)` in the Graph View.',
+    starterFormula: 'QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)',
+    verify: (q, s) => {
+      if (!q.includes('QPair') || s.isStratified !== true || !s.nodes || s.nodes.length < 3) return false;
+      const depths = s.nodes.map(n => n.depth).filter((d): d is number => d !== null);
+      return depths.length >= 3 && depths.every(d => d === depths[0]);
+    },
   },
   {
     title: 'Level 5: Strict Stratum Contradiction',
     desc: 'Construct an asymmetric stratum contradiction `x < y /\\ y < x` and inspect the certified negative cycle in the SMT-LIB v2 Formal Witness tab.',
+    starterFormula: 'x < y /\\ y < x',
+    verify: (q, s, _useSC, smt) =>
+      q.includes('<') && s.isStratified === false && Boolean(smt && smt.includes(':status unsat') && smt.includes(':negative-cycle')),
   },
 ];
 
@@ -271,6 +296,7 @@ export default function App() {
   const [smtWitness, setSmtWitness] = useState<string | null>(null);
   const [stats, setStats] = useState<EvalStats | null>(null);
   const [activeChallenge, setActiveChallenge] = useState<number | null>(null);
+  const [completedChallenges, setCompletedChallenges] = useState<Record<number, boolean>>({});
   const [activeTab, setActiveTab] = useState<'smt' | 'stats' | 'graph'>('smt');
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [activeTutorial, setActiveTutorial] = useState<TutorialStep[] | null>(null);
@@ -370,6 +396,21 @@ export default function App() {
     }
   }, [tokens, useSCBedrock, traceTopology, scConstants, appMode, runEval]);
 
+  useEffect(() => {
+    if (appMode !== 'checker' || !stats || stats.error) return;
+    setCompletedChallenges(prev => {
+      let changed = false;
+      const next = { ...prev };
+      CHALLENGES.forEach((chal, idx) => {
+        if (!next[idx] && chal.verify(lastEvaluatedQuery, stats, useSCBedrock, smtWitness)) {
+          next[idx] = true;
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [appMode, stats, lastEvaluatedQuery, useSCBedrock, smtWitness]);
+
   const cancelExecution = useCallback(() => {
     if (workerRef.current) {
       workerRef.current.terminate();
@@ -435,11 +476,27 @@ export default function App() {
           <>
             {activeChallenge !== null && (
               <div className="active-challenge-box">
-                <h4>{CHALLENGES[activeChallenge].title}</h4>
+                <h4>
+                  {CHALLENGES[activeChallenge].title}{' '}
+                  {completedChallenges[activeChallenge] && (
+                    <span style={{ color: '#2e7d32', fontSize: '0.85rem', marginLeft: '8px' }}>
+                      ✓ Verified
+                    </span>
+                  )}
+                </h4>
                 <p>{CHALLENGES[activeChallenge].desc}</p>
-                <button className="btn-close-challenge" onClick={() => setActiveChallenge(null)}>
-                  Dismiss Challenge
-                </button>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-secondary rounded-0"
+                    style={{ padding: '0.25rem 0.75rem', fontSize: '0.85rem' }}
+                    onClick={() => loadExample(CHALLENGES[activeChallenge].starterFormula)}
+                  >
+                    Load Starter Formula
+                  </button>
+                  <button className="btn-close-challenge" onClick={() => setActiveChallenge(null)}>
+                    Dismiss Challenge
+                  </button>
+                </div>
               </div>
             )}
 
@@ -712,7 +769,7 @@ export default function App() {
                       window.scrollTo(0, 0);
                     }}
                   >
-                    {chal.title}
+                    {completedChallenges[i] ? `✓ ${chal.title}` : chal.title}
                   </button>
                 ))}
               </ul>

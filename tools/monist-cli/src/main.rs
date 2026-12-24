@@ -307,57 +307,9 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
 
     match parts[0] {
         "help" => {
-            println!("{}", "Logical Operators Syntax:".green().bold());
-            println!("  -> | →                        - Implication");
-            println!("  <-> | ↔                       - IFF (If and only if)");
-            println!("  forall | ∀                    - Universal Quantifier (. or ,)");
-            println!("  exists | ∃                    - Existential Quantifier (. or ,)");
-            println!("  /\\ | & | ∧                    - Conjunction (AND)");
-            println!("  \\/ | ∨                        - Disjunction (OR)");
-            println!("  ~ | ¬                         - Negation (NOT)");
-            println!("  e | in | ∈                    - Set Membership (e.g., x in y)");
-            println!("  subset | ⊆                    - Set Inclusion (e.g., A subset B)");
-            println!("  <                             - Typestate Inequality (e.g., x < y)");
-            println!("  {{x | P}} / {{a, b}}             - Comprehension / Finite Set Literal");
-            println!("  QPair(p, x, y), QProj1/2      - Quine Flat Ordered Pair");
-
-            println!("\n{}", "Session & Proof Management:".green().bold());
-            println!("  help                          - Show this help message");
-            println!("  exit | quit                   - Exit the REPL");
-            println!("  save_session <file>           - Save current session to a JSON file");
-            println!("  load_session <file>           - Load a session from a JSON file");
-            println!("  theorem <name> <formula>      - Set a new goal to prove");
-            println!("  show_goal                     - Show the current goal state");
-            println!("  qed                           - Finish proof and register theorem");
-            println!("  abort                         - Abort current proof");
-
-            println!("\n{}", "Global Commands:".green().bold());
-            println!("  eval <formula>                - Evaluate formula topology (default SC config)");
-            println!("  eval_strict <formula>         - Evaluate under strict pure Quine NF");
-            println!("  check_strat <formula>         - Run certified stratification check");
-            println!("  assume <name> <formula>       - Add a named axiom");
-            println!("  deff <name>(<args>) := <form> - Define a verified stratifiable macro");
-
-            println!("\n{}", "Proof Tactics (20):".green().bold());
-            println!("  intro [name]                  - Introduce implication premise or universal var");
-            println!("  exact <name>                  - Close goal if it matches hypothesis (alpha-eq)");
-            println!("  apply <name>                  - Backward chaining on implication");
-            println!("  split                         - Split conjunction goal into subgoals");
-            println!("  left / right                  - Prove left/right branch of disjunction");
-            println!("  destruct <name> [n1] [n2]     - Deconstruct conjunction/disjunction hypothesis");
-            println!("  rw | rewrite <name>           - Rewrite target using equality hypothesis");
-            println!("  refl                          - Sound congruence closure on positive ctx equalities");
-            println!("  simp                          - Normalize negations in target and context");
-            println!("  have <name> <formula>         - Assert intermediate lemma");
-            println!("  cut <formula>                 - Topologically-gated cut (intercepts collisions)");
-            println!("  focus_hyp <name>              - Pull hypothesis to top of context");
-            println!("  defer                         - Rotate current goal to back of queue");
-            println!("  stratify                      - Verify weak stratification (closes admissibility goals)");
-            println!("  elevate [var]                 - Apply Forster T-functor shift (x ↦ x_iota)");
-            println!("  collapse_loop                 - Soundly contract positive ctx equality SCCs");
-            println!("  sc_cut <var>                  - Register Strongly Cantorian constant in bedrock");
-            println!("  schonfinkel                   - Compile target to SKI combinator term");
-            println!("  step [formula]                - Execute geometric trace on target or formula");
+            for line in ReplSession::help_lines() {
+                println!("{}", line);
+            }
         }
         "theorem" => {
             if parts.len() < 3 {
@@ -403,7 +355,7 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                 return false;
             }
             let filename = parts[1];
-            match serde_json::to_string_pretty(session) {
+            match session.to_json_string() {
                 Ok(json) => {
                     if let Err(e) = std::fs::write(filename, json) {
                         println!("{}: {}", "Failed to save session".red(), e);
@@ -411,7 +363,7 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                         println!("Session saved to {}", filename.green());
                     }
                 }
-                Err(e) => println!("{}: {}", "Failed to serialize session".red(), e),
+                Err(e) => println!("{}: {}", "Error".red(), e),
             }
         }
         "load_session" => {
@@ -421,7 +373,7 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
             }
             let filename = parts[1];
             match std::fs::read_to_string(filename) {
-                Ok(json) => match serde_json::from_str(&json) {
+                Ok(json) => match ReplSession::from_json_str(&json) {
                     Ok(loaded_session) => {
                         *session = loaded_session;
                         println!("Session loaded from {}", filename.green());
@@ -429,7 +381,7 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                             show_goal(session);
                         }
                     }
-                    Err(e) => println!("{}: {}", "Failed to deserialize session".red(), e),
+                    Err(e) => println!("{}: {}", "Error".red(), e),
                 },
                 Err(e) => println!("{}: {}", "Failed to load session".red(), e),
             }

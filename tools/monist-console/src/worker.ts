@@ -31,6 +31,14 @@ self.onmessage = async (e: MessageEvent) => {
         state?: unknown;
         error?: string | null;
       };
+      let sessionJson: string | undefined;
+      if (resp.success && line !== 'help') {
+        try {
+          sessionJson = replSession!.export_session_json();
+        } catch {
+          sessionJson = undefined;
+        }
+      }
       self.postMessage({
         id: data.id,
         type: 'REPL_UPDATE',
@@ -38,6 +46,57 @@ self.onmessage = async (e: MessageEvent) => {
         output_lines: resp.output_lines || [],
         state: resp.state,
         error: resp.error,
+        sessionJson,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      self.postMessage({ id: data.id, success: false, type: 'REPL_ERROR', error: msg });
+    }
+    return;
+  }
+
+  if (data.type === 'REPL_EXPORT_SESSION') {
+    try {
+      const json = replSession!.export_session_json();
+      self.postMessage({
+        id: data.id,
+        type: 'REPL_SESSION_EXPORT',
+        success: true,
+        json,
+        download: Boolean(data.download),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      self.postMessage({ id: data.id, success: false, type: 'REPL_ERROR', error: msg });
+    }
+    return;
+  }
+
+  if (data.type === 'REPL_IMPORT_SESSION') {
+    try {
+      const jsonStr = typeof data.json === 'string' ? data.json : '';
+      const resp = replSession!.import_session_json(jsonStr) as {
+        success: boolean;
+        output_lines?: string[];
+        state?: unknown;
+        error?: string | null;
+      };
+      let sessionJson: string | undefined;
+      if (resp.success) {
+        try {
+          sessionJson = replSession!.export_session_json();
+        } catch {
+          sessionJson = undefined;
+        }
+      }
+      self.postMessage({
+        id: data.id,
+        type: 'REPL_UPDATE',
+        success: resp.success,
+        output_lines: data.silent ? [] : (resp.output_lines || []),
+        state: resp.state,
+        error: resp.error,
+        sessionJson,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -55,6 +114,14 @@ self.onmessage = async (e: MessageEvent) => {
         state?: unknown;
         error?: string | null;
       };
+      let sessionJson: string | undefined;
+      if (resp.success) {
+        try {
+          sessionJson = replSession!.export_session_json();
+        } catch {
+          sessionJson = undefined;
+        }
+      }
       self.postMessage({
         id: data.id,
         type: 'REPL_UPDATE',
@@ -62,6 +129,7 @@ self.onmessage = async (e: MessageEvent) => {
         output_lines: resp.output_lines || [],
         state: resp.state,
         error: resp.error,
+        sessionJson,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

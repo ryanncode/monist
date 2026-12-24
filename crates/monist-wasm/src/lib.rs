@@ -403,6 +403,9 @@ impl ReplWasmSession {
         let mut success = true;
 
         match cmd {
+            "help" => {
+                output_lines.extend(monist_seq::itp::ReplSession::help_lines());
+            }
             "theorem" => {
                 if parts.len() < 3 {
                     error_msg = Some("Usage: theorem <name> <formula>".to_string());
@@ -735,5 +738,119 @@ impl ReplWasmSession {
     pub fn get_state_json(&self) -> Result<JsValue, JsValue> {
         let formatted = self.get_formatted_state();
         serde_wasm_bindgen::to_value(&formatted).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Exports the full `ReplSession` (theorems, macros, eval_config, and active proof state)
+    /// as a pretty-printed JSON string matching `monist-cli` and `parse-strat`.
+    pub fn export_session_json(&self) -> Result<String, JsValue> {
+        self.inner
+            .to_json_string()
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Restores a previously exported `ReplSession` JSON payload with full arena validation
+    /// and returns a `ReplResponse` carrying the restored formatted proof state.
+    pub fn import_session_json(&mut self, json: &str) -> Result<JsValue, JsValue> {
+        let mut output_lines = Vec::new();
+        let mut error_msg = None;
+        let mut success = true;
+
+        match monist_seq::itp::ReplSession::from_json_str(json) {
+            Ok(loaded) => {
+                let thm_count = loaded.theorems.len();
+                let macro_count = loaded.macros.len();
+                self.inner = loaded;
+                output_lines.push(format!(
+                    "Session loaded ({} theorem(s), {} macro(s)).",
+                    thm_count, macro_count
+                ));
+            }
+            Err(e) => {
+                error_msg = Some(e);
+                success = false;
+            }
+        }
+
+        let resp = ReplResponse {
+            success,
+            output_lines,
+            state: self.get_formatted_state(),
+            error: error_msg,
+        };
+        serde_wasm_bindgen::to_value(&resp).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tactical_challenges_1_through_5_exact_solutions() {
+        // Level 1: V in V (stratified with SC-Bedrock enabled, collision when strict)
+        let l1_sc = run_detailed_evaluation("V in V", &EvalConfig::default(), false).unwrap();
+        assert!(l1_sc.is_stratified);
+        assert!(!l1_sc.sc_actions.is_empty());
+
+        let l1_strict = run_detailed_evaluation("V in V", &EvalConfig::strict(), false).unwrap();
+        assert!(!l1_strict.is_stratified);
+        assert_eq!(l1_strict.max_k_iterations, 0);
+
+        // Level 2: Russell's Extensionality Trap
+        let l2 = run_detailed_evaluation(
+            "{x | ~(x in x)} in {x | ~(x in x)}",
+            &EvalConfig::default(),
+            false,
+        )
+        .unwrap();
+        assert!(!l2.is_stratified);
+        assert_eq!(l2.max_k_iterations, 0);
+        assert!(l2.nodes.iter().any(|n| n.in_cycle));
+
+        // Level 3: Comprehension Boundary Protection ({V | V in V} remains strict)
+        let l3 = run_detailed_evaluation("{V | V in V}", &EvalConfig::default(), false).unwrap();
+        assert!(!l3.is_stratified);
+
+        // Level 4: Quine Type-Level Ordered Pairs (flat equal depths vs Kuratowski)
+        let l4_quine = run_detailed_evaluation(
+            "QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)",
+            &EvalConfig::default(),
+            false,
+        )
+        .unwrap();
+        assert!(l4_quine.is_stratified);
+        let depths: Vec<i32> = l4_quine.nodes.iter().filter_map(|n| n.depth).collect();
+        assert!(!depths.is_empty());
+        assert!(depths.iter().all(|&d| d == depths[0]));
+
+        let l4_kura = run_detailed_evaluation(
+            "{{x}, {x, y}} = {{a}, {a, b}}",
+            &EvalConfig::default(),
+            false,
+        )
+        .unwrap();
+        assert!(l4_kura.is_stratified);
+
+        // Level 5: Strict Stratum Contradiction (x < y /\ y < x)
+        let l5 = run_detailed_evaluation("x < y /\\ y < x", &EvalConfig::default(), false).unwrap();
+        assert!(!l5.is_stratified);
+        assert!(l5.smt_witness.contains(":status unsat"));
+        assert!(l5.smt_witness.contains(":negative-cycle"));
+    }
+
+    #[test]
+    fn test_wasm_session_json_roundtrip_and_single_source_help() {
+        let mut s = monist_seq::itp::ReplSession::new();
+        let budget = ResourceBudget::default();
+        let mut p = Parser::new("(a = b) -> (a = b)", &mut s.arena, budget);
+        let idx = p.parse_formula().unwrap();
+        s.start_proof("WasmRoundTrip".into(), idx);
+        s.tactic_intro("H".into()).unwrap();
+
+        let exported = s.to_json_string().unwrap();
+        let mut imported = monist_seq::itp::ReplSession::from_json_str(&exported).unwrap();
+        assert!(imported.tactic_exact("H").is_ok());
+        assert_eq!(imported.finish_proof().unwrap(), "WasmRoundTrip");
+        assert!(!monist_seq::itp::ReplSession::help_lines().is_empty());
     }
 }

@@ -94,6 +94,106 @@ impl ReplSession {
         self.active_theorem_target = None;
     }
 
+    /// Canonical single-source REPL help text shared across `monist-cli`, `monist-wasm`,
+    /// and the web console (synced 1-to-1 with `nf-sketches/parse-strat`).
+    pub fn help_lines() -> Vec<String> {
+        [
+            "Logical Operators Syntax:",
+            "  -> | →                        Implication",
+            "  <-> | ↔                       IFF (If and only if)",
+            "  forall | ∀                    Universal Quantifier (. or ,)",
+            "  exists | ∃                    Existential Quantifier (. or ,)",
+            "  /\\ | & | ∧                    Conjunction (AND)",
+            "  \\/ | ∨                        Disjunction (OR)",
+            "  ~ | ¬                         Negation (NOT)",
+            "  e | in | ∈                    Set Membership (e.g., x in y)",
+            "  subset | ⊆                    Set Inclusion (e.g., A subset B)",
+            "  = / <                         Equality / Strict Stratum Order",
+            "  {x | P} / {a, b}              Comprehension / Finite Set Literal",
+            "  QPair(p, x, y), QProj1/2      Quine Flat Ordered Pair",
+            "",
+            "Session & Proof Management:",
+            "  help                          Show this help message",
+            "  save_session [file]           Save current session to JSON",
+            "  load_session [file]           Load a saved session from JSON",
+            "  theorem <name> <formula>      Start a new proof goal",
+            "  assume <name> <formula>       Add a named axiom",
+            "  deff <name>(<args>) := <form> Define a verified stratifiable macro",
+            "  show_goal                     Show the current goal state",
+            "  qed                           Complete and register verified proof",
+            "  abort                         Abort current proof",
+            "  eval <formula>                Evaluate formula topology (default SC config)",
+            "  eval_strict <formula>         Evaluate under strict pure Quine NF",
+            "  check_strat <formula>         Certify weak stratification",
+            "  exit | quit                   Exit CLI REPL",
+            "",
+            "Deduction & Topological Tactics (20):",
+            "  intro [name]                  Introduce implication premise or universal var",
+            "  exact <name>                  Close matching goal (alpha-eq)",
+            "  apply <name>                  Backward chaining on implication",
+            "  split                         Split conjunction into subgoals",
+            "  left / right                  Select disjunction branch",
+            "  destruct <name> [n1] [n2]     Deconstruct conjunction or disjunction",
+            "  rw | rewrite <name>           Equality rewrite substitution",
+            "  refl                          Sound congruence closure on positive ctx equalities",
+            "  simp                          Normalize negations in target & context",
+            "  have <name> <formula>         Assert intermediate lemma",
+            "  cut <formula>                 Topologically-gated cut (intercepts collisions)",
+            "  focus_hyp <name>              Move hypothesis to top of context",
+            "  defer                         Rotate active goal to end of queue",
+            "  stratify                      Certify weak stratification (closes admissibility goals)",
+            "  elevate [var]                 Apply Forster T-functor shift (x ↦ x_iota)",
+            "  collapse_loop                 Soundly contract positive ctx equality SCCs",
+            "  sc_cut <var>                  Register Strongly Cantorian constant in bedrock",
+            "  schonfinkel                   Compile target to SKI combinator term",
+            "  step [formula]                Execute geometric check on active target or formula",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect()
+    }
+
+    /// Validates that every arena formula reference stored in theorems, macros, and active
+    /// proof goals points to a valid index in `self.arena`.
+    pub fn validate_arena_indices(&self) -> Result<(), String> {
+        let check = |idx: usize, label: &str| -> Result<(), String> {
+            if self.arena.get(idx).is_none() {
+                Err(format!("Invalid formula index {} in {}", idx, label))
+            } else {
+                Ok(())
+            }
+        };
+        for (name, idx) in &self.theorems {
+            check(*idx, &format!("theorem '{}'", name))?;
+        }
+        for (name, (_, idx)) in &self.macros {
+            check(*idx, &format!("macro '{}'", name))?;
+        }
+        if let Some(target_idx) = self.active_theorem_target {
+            check(target_idx, "active_theorem_target")?;
+        }
+        if let Some(state) = &self.active_state {
+            for (gi, goal) in state.goals.iter().enumerate() {
+                check(goal.target, &format!("goal[{}].target", gi))?;
+                for (hname, hidx) in &goal.ctx {
+                    check(*hidx, &format!("goal[{}].ctx['{}']", gi, hname))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_json_string(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|e| format!("Failed to serialize session: {}", e))
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self, String> {
+        let session: Self =
+            serde_json::from_str(json).map_err(|e| format!("Failed to deserialize session: {}", e))?;
+        session.validate_arena_indices()?;
+        Ok(session)
+    }
+
     fn subst_bound_var(arena: &mut FormulaArena, root: usize, target_bound: usize, replacement: &Var) -> usize {
         let formula = match arena.get(root) {
             Some(f) => f.clone(),
@@ -1151,5 +1251,30 @@ mod tests {
         s.tactic_intro("H".into()).unwrap();
         assert!(s.tactic_exact("H").is_ok());
         assert!(s.finish_proof().is_ok());
+    }
+
+    #[test]
+    fn test_help_lines_and_validated_json_session_persistence() {
+        let help = ReplSession::help_lines();
+        assert!(help.iter().any(|l| l.contains("save_session")));
+        assert!(help.iter().any(|l| l.contains("sc_cut")));
+        assert!(help.iter().any(|l| l.contains("schonfinkel")));
+
+        let mut s = ReplSession::new();
+        s.define_macro("Sub".into(), vec!["A".into(), "B".into()], "forall z . z in A -> z in B")
+            .unwrap();
+        let t = parse(&mut s, "(x = y) -> (x = y)");
+        s.start_proof("Id".into(), t);
+        s.tactic_intro("H".into()).unwrap();
+
+        let json = s.to_json_string().unwrap();
+        let mut restored = ReplSession::from_json_str(&json).unwrap();
+        assert!(restored.macros.contains_key("Sub"));
+        assert!(restored.tactic_exact("H").is_ok());
+        assert_eq!(restored.finish_proof().unwrap(), "Id");
+
+        // Corrupted out-of-bounds arena index must be rejected cleanly
+        let bad_json = r#"{"arena":{"formulas":[]},"active_state":null,"theorems":[["Bad",99]],"macros":{}}"#;
+        assert!(ReplSession::from_json_str(bad_json).is_err());
     }
 }
