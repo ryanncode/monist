@@ -23,6 +23,17 @@ impl<'a> Compiler<'a> {
     }
 
     pub fn compile(&mut self, root: usize) -> Comb {
+        self.compile_internal(root, None)
+    }
+
+    /// Compiles a formula into combinators while wrapping quantified and comprehension bodies
+    /// inside fuel-bounded Okasaki suspensions (`Comb::Susp(k_limit, ...)`, mirroring
+    /// `UntypedComb.compileWithThunks`).
+    pub fn compile_with_suspensions(&mut self, root: usize, k_limit: usize) -> Comb {
+        self.compile_internal(root, Some(k_limit))
+    }
+
+    fn compile_internal(&mut self, root: usize, susp_fuel: Option<usize>) -> Comb {
         // Step 1: Extract canonical constraints under EvalConfig::default()
         let budget = ResourceBudget::default();
         let limits = GraphArena::from_formula(self.arena, root, &EvalConfig::default(), &budget)
@@ -37,7 +48,7 @@ impl<'a> Compiler<'a> {
         self.compute_min_levels(root, 0, &mut Vec::new(), &binder_ids);
 
         // Step 3: Compile with scoped binder environment
-        let compiled = self.compile_with_env(root, 0, &mut Vec::new(), &binder_ids);
+        let compiled = self.compile_with_env(root, 0, &mut Vec::new(), &binder_ids, susp_fuel);
 
         // Step 4: Map ExecutionLimits into the IR
         if let Some(lim) = limits {
@@ -148,49 +159,56 @@ impl<'a> Compiler<'a> {
         expected_level: i32,
         env: &mut Vec<(String, usize)>,
         binder_ids: &HashMap<usize, usize>,
+        susp_fuel: Option<usize>,
     ) -> Comb {
         let Some(formula) = self.arena.get(root) else {
             return Comb::Terminal(format!("INVALID_NODE_{}", root));
         };
+        let wrap_susp = |c: Comb| -> Comb {
+            match susp_fuel {
+                Some(k) => Comb::Susp(k, Box::new(c)),
+                None => c,
+            }
+        };
         match formula {
             Formula::Atom(atomic) => self.compile_atomic(atomic, expected_level, env),
             Formula::Neg(inner) => {
-                Comb::Neg.app(self.compile_with_env(*inner, expected_level, env, binder_ids))
+                Comb::Neg.app(self.compile_with_env(*inner, expected_level, env, binder_ids, susp_fuel))
             }
             Formula::Conj(l, r) => Comb::Conj
-                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
-                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids, susp_fuel))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids, susp_fuel)),
             Formula::Disj(l, r) => Comb::Disj
-                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
-                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids, susp_fuel))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids, susp_fuel)),
             Formula::Impl(l, r) => Comb::Impl
-                .app(self.compile_with_env(*l, expected_level, env, binder_ids))
-                .app(self.compile_with_env(*r, expected_level, env, binder_ids)),
+                .app(self.compile_with_env(*l, expected_level, env, binder_ids, susp_fuel))
+                .app(self.compile_with_env(*r, expected_level, env, binder_ids, susp_fuel)),
             Formula::Univ(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
                 let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
-                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids, susp_fuel);
                 env.pop();
                 let abstracted = inner_comb.abstract_var(&bound_key);
-                Comb::Forall.app(abstracted)
+                Comb::Forall.app(wrap_susp(abstracted))
             }
             Formula::Exist(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
                 let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
-                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids, susp_fuel);
                 env.pop();
                 let abstracted = inner_comb.abstract_var(&bound_key);
-                Comb::Var("Exists".to_string()).app(abstracted)
+                Comb::Var("Exists".to_string()).app(wrap_susp(abstracted))
             }
             Formula::Comp(_, var_name, inner) => {
                 let bid = *binder_ids.get(&root).unwrap_or(&0);
                 let bound_key = format!("__b_{}_{}", bid, var_name);
                 env.push((var_name.clone(), bid));
-                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids);
+                let inner_comb = self.compile_with_env(*inner, expected_level, env, binder_ids, susp_fuel);
                 env.pop();
-                inner_comb.abstract_var(&bound_key)
+                wrap_susp(inner_comb.abstract_var(&bound_key))
             }
         }
     }
@@ -423,6 +441,21 @@ mod tests {
             dbg_lam.contains("App(T, Var(\"x\"))"),
             "expected T-weaking on x for Atomic::Lam level offset, got: {}",
             dbg_lam
+        );
+    }
+
+    #[test]
+    fn test_compile_with_suspensions_wraps_quantifiers_and_comprehensions() {
+        let mut arena = FormulaArena::new();
+        let eq = arena.add(Formula::Atom(Atomic::Eq(Var::Bound(0), Var::Bound(0))));
+        let univ = arena.add(Formula::Univ(1, "x".into(), eq));
+        let mut compiler = Compiler::new(&arena);
+        let res = compiler.compile_with_suspensions(univ, 16);
+        let dbg = format!("{:?}", res);
+        assert!(
+            dbg.contains("Susp(16,"),
+            "expected Comb::Susp(16, ...) wrapper, got: {}",
+            dbg
         );
     }
 }

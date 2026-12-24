@@ -1,89 +1,81 @@
-use indicatif::{ProgressBar, ProgressStyle};
-use monist_comb::comblib::frege_russell::{frege_zero, frege_succ};
+use monist_comb::ast::GNet;
+use monist_comb::comblib::frege_russell::{frege_succ, frege_zero};
 use monist_core::ast::{Atomic, Formula, FormulaArena, Var};
-use monist_core::graph::{Constraint, GraphArena, ScopedVar};
-use monist_core::smt::export_smt_lib;
-use std::time::Duration;
+use monist_core::budget::ResourceBudget;
+use monist_core::graph::{EvalConfig, GraphArena};
+use monist_core::smt::{export_smt_lib_with_spec, SmtSpecMetadata};
 
-struct Session {
-    pb: ProgressBar,
-}
+fn eval_and_export(formula_str: &str, arena: &FormulaArena, root: usize, test_name: &str) {
+    let budget = ResourceBudget::default();
+    let cfg = EvalConfig::strict();
+    let mut graph = GraphArena::from_formula(arena, root, &cfg, &budget)
+        .expect("formula graph extraction must succeed");
 
-impl Session {
-    fn new() -> Self {
-        let pb = ProgressBar::new_spinner();
-        pb.set_style(
-            ProgressStyle::default_spinner()
-                .tick_chars("⠁⠂⠄⡀⢀⠠⠐⠈ ")
-                .template("{spinner:.green} [{elapsed_precise}] {msg}")
-                .unwrap(),
-        );
-        pb.enable_steady_tick(Duration::from_millis(100));
-        Self { pb }
-    }
-
-    fn eval_and_export(&mut self, graph: &mut GraphArena, test_name: &str) {
-        self.pb.set_message(format!("Evaluating Frege-Russell {}", test_name));
-        let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
-            Ok((depths, actions, _, _)) => {
-                self.pb.finish_with_message(format!(
-                    "{} topology resolved. Graph is coherent. SC bedrock bounds enforced.",
-                    test_name
-                ));
-                (None, actions, Some(depths))
-            }
-            Err(e) => {
-                self.pb
-                    .finish_with_message(format!("{} Paradox detected: {}", test_name, e));
-                (Some(e), vec![], None)
-            }
-        };
-
-        if let Some(ref t) = trace {
-            println!("Paradox Trace: {}", t);
+    let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
+        Ok((depths, actions, _, _)) => {
+            println!(
+                "[OK] {} topology stratified ({} nodes, {} edges).",
+                test_name,
+                graph.vars.len(),
+                graph.edges.len()
+            );
+            (None, actions, Some(depths))
         }
+        Err(e) => {
+            println!("[COLLISION] {} paradox detected: {}", test_name, e);
+            (Some(e), Vec::new(), None)
+        }
+    };
 
-        let smt_lib = export_smt_lib(
-            graph,
-            test_name,
-            trace.as_deref(),
-            &sc_actions,
-            success_depths.as_deref(),
-        );
-        println!("\n=== SMT-LIB Differential Export ({}) ===\n{}", test_name, smt_lib);
-    }
+    let smt_lib = export_smt_lib_with_spec(
+        &graph,
+        test_name,
+        SmtSpecMetadata {
+            formula_source: formula_str,
+            eval_mode: "strict",
+        },
+        trace.as_deref(),
+        &sc_actions,
+        success_depths.as_deref(),
+    );
+    println!(
+        "\n=== SMT-LIB Differential Export ({}) ===\n{}",
+        test_name, smt_lib
+    );
 }
 
 fn main() {
-    println!("=== Testing Frege-Russell Numerals CombLib Encodings ===");
-    
-    // Test 1: num0 geometry
-    let mut session = Session::new();
-    let mut arena = FormulaArena::new();
-    
-    let _c_num0 = frege_zero();
-    
-    let n0_var = Var::Free("Num0".to_string());
-    
-    // We want to test that num0 represents the set of all empty sets.
-    // For a minimal graph to execute, we can add a constraint like Num0 e Num0
-    // just to see its topological behavior under Stratification.
-    let _f1 = arena.add(Formula::Atom(Atomic::Mem(n0_var.clone(), n0_var.clone())));
-    
-    let constraints = vec![
-        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n0_var.clone(), 0), weight: -1, in_comp: true, directed: true },
-    ];
-    let mut graph0 = GraphArena::from_constraints(&constraints);
-    session.eval_and_export(&mut graph0, "Num0_Self_Loop");
-    
-    // Test 2: num1 geometry
-    let mut session = Session::new();
-    let _c_num1 = frege_succ();
-    
-    let n1_var = Var::Free("Num1".to_string());
-    let constraints1 = vec![
-        Constraint { v1: ScopedVar(n0_var.clone(), 0), v2: ScopedVar(n1_var.clone(), 0), weight: -1, in_comp: true, directed: true },
-    ];
-    let mut graph1 = GraphArena::from_constraints(&constraints1);
-    session.eval_and_export(&mut graph1, "Num0_in_Num1");
+    println!("=== Frege-Russell Numerals Combinator & Stratification Diagnostics ===");
+
+    // 1. Compile, normalize, and lower Frege-Russell combinator terms into interaction nets
+    let c_num0 = frege_zero();
+    let c_succ = frege_succ();
+    let norm0 = c_num0.clone().normalize(128);
+    let norm1 = c_succ.clone().app(c_num0).normalize(128);
+    let net0 = GNet::from_comb(&norm0, 64);
+    let net1 = GNet::from_comb(&norm1, 128);
+    println!(
+        "frege_zero normalized (closed={}, net={})",
+        !norm0.contains_var("y"),
+        net0.to_comb_string()
+    );
+    println!(
+        "frege_succ(frege_zero) normalized (closed={}, net={})",
+        !norm1.contains_var("n"),
+        net1.to_comb_string()
+    );
+
+    // 2. Stratification check 1: Self-membership Num0 ∈ Num0 (strictly unstratifiable)
+    let mut arena0 = FormulaArena::new();
+    let n0 = Var::Free("Num0".to_string());
+    let f0 = arena0.add(Formula::Atom(Atomic::Mem(n0.clone(), n0)));
+    eval_and_export("Num0 in Num0", &arena0, f0, "Num0_Self_Loop");
+
+    // 3. Stratification check 2: Strictly ordered membership Num0 ∈ Num1 (stratifiable)
+    let mut arena1 = FormulaArena::new();
+    let f1 = arena1.add(Formula::Atom(Atomic::Mem(
+        Var::Free("Num0".to_string()),
+        Var::Free("Num1".to_string()),
+    )));
+    eval_and_export("Num0 in Num1", &arena1, f1, "Num0_in_Num1");
 }

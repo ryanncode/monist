@@ -140,6 +140,92 @@ impl Comb {
     }
 }
 
+/// Finite Strongly Cantorian (SC) lattice for verified Knaster-Tarski least fixpoint checks
+/// (1-to-1 parity with `UntypedComb.SCLattice` in `UntypedComb/Fixpoint.lean`).
+pub struct SCLattice {
+    pub domain: Vec<i64>,
+    pub le: Box<dyn Fn(i64, i64) -> bool>,
+    pub bottom: i64,
+}
+
+impl SCLattice {
+    pub fn is_valid(&self) -> bool {
+        let refl = self.domain.iter().all(|&x| (self.le)(x, x));
+        let antisym = self.domain.iter().all(|&x| {
+            self.domain
+                .iter()
+                .all(|&y| !((self.le)(x, y) && (self.le)(y, x)) || x == y)
+        });
+        let trans = self.domain.iter().all(|&x| {
+            self.domain.iter().all(|&y| {
+                self.domain
+                    .iter()
+                    .all(|&z| !((self.le)(x, y) && (self.le)(y, z)) || (self.le)(x, z))
+            })
+        });
+        let bottom =
+            self.domain.contains(&self.bottom) && self.domain.iter().all(|&x| (self.le)(self.bottom, x));
+        refl && antisym && trans && bottom
+    }
+
+    pub fn is_closed_and_monotone<F: Fn(i64) -> i64>(&self, f: &F) -> bool {
+        let closed = self.domain.iter().all(|&x| self.domain.contains(&f(x)));
+        let monotone = self.domain.iter().all(|&x| {
+            self.domain
+                .iter()
+                .all(|&y| !(self.le)(x, y) || (self.le)(f(x), f(y)))
+        });
+        closed && monotone
+    }
+
+    pub fn verify_sc_stability<F: Fn(i64) -> i64>(&self, f: F) -> Option<i64> {
+        if !self.is_valid() || !self.is_closed_and_monotone(&f) {
+            return None;
+        }
+        let mut current = self.bottom;
+        for _ in 0..=self.domain.len() {
+            let next = f(current);
+            if next == current {
+                return Some(current);
+            }
+            if !(self.le)(current, next) {
+                return None;
+            }
+            current = next;
+        }
+        None
+    }
+}
+
+/// Concrete combinator endomorphism `f`: elevates every suspension fuel counter by `+1`
+/// (parity with `UntypedComb.bumpThunkFuel`).
+pub fn bump_thunk_fuel(comb: Comb) -> Comb {
+    match comb {
+        Comb::App(a, b) => Comb::App(
+            Box::new(bump_thunk_fuel(*a)),
+            Box::new(bump_thunk_fuel(*b)),
+        ),
+        Comb::Susp(k, inner) => Comb::Susp(k + 1, Box::new(bump_thunk_fuel(*inner))),
+        Comb::Limit(k, m, inner) => Comb::Limit(k, m, Box::new(bump_thunk_fuel(*inner))),
+        other => other,
+    }
+}
+
+/// Concrete combinator endomorphism `g`: applies one T-shift to every free variable leaf
+/// (parity with `UntypedComb.shiftVarLeaves`).
+pub fn shift_var_leaves(comb: Comb) -> Comb {
+    match comb {
+        Comb::Var(s) => Comb::T.app(Comb::Var(s)),
+        Comb::App(a, b) => Comb::App(
+            Box::new(shift_var_leaves(*a)),
+            Box::new(shift_var_leaves(*b)),
+        ),
+        Comb::Susp(k, inner) => Comb::Susp(k, Box::new(shift_var_leaves(*inner))),
+        Comb::Limit(k, m, inner) => Comb::Limit(k, m, Box::new(shift_var_leaves(*inner))),
+        other => other,
+    }
+}
+
 /// Mazza's Interaction Monoid Formalization
 /// Provides the mathematical structure for executing bare-metal topological reduction
 /// using Girard's Execution Formula, bypassing global type substitution.
@@ -152,14 +238,51 @@ pub struct InteractionMonoid {
 }
 
 impl InteractionMonoid {
+    /// Concrete, law-bearing `InteractionMonoid` over combinator endomorphisms
+    /// satisfying `c_star(c(x)) == x` and `f(g(x)) == g(f(x))`
+    /// (parity with `UntypedComb.canonicalInteractionMonoid`).
+    pub fn canonical() -> Self {
+        Self {
+            f: Box::new(bump_thunk_fuel),
+            g: Box::new(shift_var_leaves),
+            c: Box::new(|x| Comb::Terminal("PORT_C".to_string()).app(x)),
+            c_star: Box::new(|x| match x {
+                Comb::App(tag, inner) if matches!(&*tag, Comb::Terminal(s) if s == "PORT_C") => {
+                    *inner
+                }
+                other => other,
+            }),
+        }
+    }
+
     /// Calculates the companion bracket mapping: [x, y] = f(x) + g(y)
     /// Mathematically constructs the physical DAG paths for 2-SIC reductions.
     pub fn companion_bracket(&self, x: Comb, y: Comb) -> Comb {
         Comb::App(Box::new((self.f)(x)), Box::new((self.g)(y)))
     }
 
-    /// Girard's Execution Formula
-    /// Mathematically verifies if a cyclical reduction regress forms a negative-weight cycle.
+    /// Bounded Girard Execution Formula over feedback cycle weights
+    /// (parity with `UntypedComb.executePathFeedback`).
+    pub fn execute_path_feedback(
+        sigma: i64,
+        feedback_weights: &[i64],
+        k_limit: usize,
+    ) -> Result<i64, &'static str> {
+        let cycle_sum: i64 = feedback_weights.iter().copied().sum();
+        if k_limit == 0 {
+            if sigma + cycle_sum < 0 {
+                Err("NegativeWeightCycle: Topological regression exceeded stability bounds")
+            } else {
+                Ok(sigma + cycle_sum)
+            }
+        } else if cycle_sum < 0 {
+            Err("NegativeWeightCycle: Negative feedback cycle detected")
+        } else {
+            Ok(sigma + cycle_sum)
+        }
+    }
+
+    /// Girard's Execution Formula specialized to a single feedback step `(sigma, mu_bullet)`.
     pub fn execute_path_weight(
         sigma: i64,
         mu_bullet: i64,
@@ -172,7 +295,7 @@ impl InteractionMonoid {
                 Ok(sigma + mu_bullet)
             }
         } else {
-            Ok(sigma + mu_bullet)
+            Self::execute_path_feedback(sigma, &[mu_bullet], k_limit)
         }
     }
 }
@@ -274,5 +397,27 @@ mod tests {
             div.normalize(10),
             Comb::Terminal("K_ITERATION_HALT (Energy Released: 10)".to_string())
         );
+    }
+
+    #[test]
+    fn test_canonical_interaction_monoid_laws_and_sc_lattice_fixpoint() {
+        let im = InteractionMonoid::canonical();
+        let sample = Comb::Susp(2, Box::new(Comb::Var("x".into()).app(Comb::I)));
+        assert_eq!((im.c_star)((im.c)(sample.clone())), sample);
+        assert_eq!((im.f)((im.g)(sample.clone())), (im.g)((im.f)(sample)));
+        assert_eq!(InteractionMonoid::execute_path_feedback(3, &[1, 2], 5), Ok(6));
+        assert!(InteractionMonoid::execute_path_feedback(0, &[1, -3], 5).is_err());
+
+        let lat = SCLattice {
+            domain: vec![0, 1, 2, 3],
+            le: Box::new(|a, b| a <= b),
+            bottom: 0,
+        };
+        assert_eq!(
+            lat.verify_sc_stability(|x| if x < 2 { x + 1 } else { 2 }),
+            Some(2)
+        );
+        // Non-monotone function must be rejected
+        assert_eq!(lat.verify_sc_stability(|x| 3 - x), None);
     }
 }
