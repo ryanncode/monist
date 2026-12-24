@@ -323,11 +323,11 @@ window.Quarto = {
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../seq-embed <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build</span>
 <span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../parse-strat <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> env lean Tests/test_suite.lean</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
 </ol>
-<p>Building <code>NfValidate.PrintAxioms</code> executes an automated elaboration-time audit across 30 core declarations, verifying that:</p>
+<p>Building <code>NfValidate.PrintAxioms</code> executes an automated elaboration-time audit across 36 core declarations, verifying that:</p>
 <ul>
-<li>The executable witness/cycle checkers and constraint extractors (<code>verifyWitness</code>, <code>verifyNegativeCycle</code>, <code>extractConstraintsWithSC</code>, <code>buildEdges</code>, <code>relaxEdges</code>) depend on <strong>zero axioms</strong>.</li>
-<li>The core soundness, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on <strong>zero <code>Classical.choice</code></strong> (using at most kernel <code>propext</code> and <code>Quot.sound</code>).</li>
-<li>Every frozen verification contract in <code>NfValidate.Statements</code> bans <code>sorry</code>, <code>native_decide</code>, and custom axioms, and lives strictly flat in <code>Type 0</code>/<code>Prop</code> with <strong>zero universe polymorphism</strong>.</li>
+<li>The executable witness/cycle checkers, constraint extractors, and total Bellman-Ford fallback (<code>verifyWitness</code>, <code>verifyNegativeCycle</code>, <code>extractConstraintsWithSC</code>, <code>buildEdges</code>, <code>relaxEdges</code>, <code>solveBellmanFordFallback</code>) depend on <strong>zero axioms</strong>.</li>
+<li>The core soundness, total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on <strong>zero <code>Classical.choice</code></strong> (using at most kernel <code>propext</code> and <code>Quot.sound</code>).</li>
+<li>Every frozen verification contract in <code>NfValidate.Statements</code> bans <code>sorry</code>, <code>native_decide</code>, and custom axioms, guarantees total certification (<code>certified_stratification_total</code>, with no uncertified fallback branch), and lives strictly flat in <code>Type 0</code>/<code>Prop</code> with <strong>zero universe polymorphism</strong>.</li>
 </ul>
 </section>
 <section id="end-to-end-smt-lib-v2-spec-parity-differential-pipeline" class="level2" data-number="7.2">

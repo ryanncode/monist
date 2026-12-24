@@ -2,11 +2,11 @@
 
 **The Constraint Geometry & SMT Witness Layer**
 
-`monist-core` translates first-order New Foundations (NF) formulas into scoped difference-constraint graphs and evaluates weak stratification through a deterministic three-stage solver:
+`monist-core` translates first-order New Foundations (NF) formulas into scoped difference-constraint graphs and evaluates weak stratification per quantifier scope through a deterministic three-stage solver:
 
 1. **$O(V+E)$ Equality-Graph BFS Potential Walk:** Resolves pure bidirectional NF constraints (`=`, `∈`, `QPair`, `QProj1`, `QProj2`) in linear time with checked integer arithmetic and exact closed negative-cycle extraction via BFS-tree lowest common ancestors.
 2. **$O(V+E)$ Tarjan Zero-Weight SCC + Kahn DAG Shortest Path:** Contracts zero-weight equivalence cycles when directional inequalities (`<`, `App`, `Lam`) are present and evaluates acyclic components in topological order.
-3. **Checked `i64` Bellman-Ford & Exact `i128` Karp MCM Fallback:** Detects negative-weight cycles without integer overflow or panics, bounded by `ResourceBudget`, and computes exact Karp Minimum Cycle Mean bounds for downstream execution limits.
+3. **Checked `i64` Bellman-Ford & SCC-Scoped Exact `i128` Karp MCM Fallback:** Detects negative-weight cycles without integer overflow or panics, bounded by `ResourceBudget`, and decomposes exact Karp Minimum Cycle Mean bounds across directed SCCs with a vertex cap (`max_mcm_vertices = 512`) to prevent quadratic memory blowup.
 
 Every positive witness and negative cycle is checked unconditionally at runtime (`verify_witness`, `verify_negative_cycle`), tested for representation invariance under variable renaming and operand permutation, and exported via [`src/smt.rs`](src/smt.rs) in strict SMT-LIB v2 (`QF_LIA`) format—including optional originating formula metadata (`:formula-source`, `:eval-mode`, `:var-map`) so Lean 4 can confirm exact formula-to-graph spec parity.
 

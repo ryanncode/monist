@@ -19,11 +19,11 @@ Ensure you have Rust and Cargo installed, alongside a WGPU-compatible graphics b
 #| eval: false
 
 # Clone the repository
-git clone https://github.com/your-org/monist.git
+git clone https://github.com/ryanncode/monist.git
 cd monist
 
-# Build the entire workspace (Crates, Tools, and Benches)
-cargo build --release
+# Build the Rust workspace (Crates, Tools, and Examples)
+cargo build --release --workspace --exclude monist-python
 ```
 
 ---

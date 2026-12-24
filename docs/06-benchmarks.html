@@ -350,8 +350,11 @@ window.Quarto = {
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Execute CPU-bound Benchmarks</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> bench <span class="at">--bench</span> holographic_swarm <span class="at">--manifest-path</span> benches/monist-bench-cpu/Cargo.toml</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Execute GPU-bound Benchmarks (Requires OpenCL runtime)</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> bench <span class="at">--bench</span> latbol_simulation <span class="at">--manifest-path</span> benches/monist-bench-gpu/Cargo.toml</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Execute WGPU Interaction-Net Benchmark (Metal / Vulkan / DX12)</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> bench <span class="at">--bench</span> wgpu_reduction <span class="at">--manifest-path</span> benches/monist-bench-gpu/Cargo.toml</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Execute Legacy OpenCL Benchmarks (Opt-in, requires OpenCL runtime)</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> bench <span class="at">--features</span> experimental-ocl <span class="at">--bench</span> latbol_simulation <span class="at">--manifest-path</span> benches/monist-bench-gpu/Cargo.toml</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 
 
 </section>

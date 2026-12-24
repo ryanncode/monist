@@ -24,11 +24,11 @@ All four packages in `nf-sketches` (`nf-validate`, `parse-strat`, `seq-embed`, a
    cd ../parse-strat && lake build && lake env lean Tests/test_suite.lean
    ```
 
-Building `NfValidate.PrintAxioms` executes an automated elaboration-time audit across 30 core declarations, verifying that:
+Building `NfValidate.PrintAxioms` executes an automated elaboration-time audit across 36 core declarations, verifying that:
 
-* The executable witness/cycle checkers and constraint extractors (`verifyWitness`, `verifyNegativeCycle`, `extractConstraintsWithSC`, `buildEdges`, `relaxEdges`) depend on **zero axioms**.
-* The core soundness, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on **zero `Classical.choice`** (using at most kernel `propext` and `Quot.sound`).
-* Every frozen verification contract in `NfValidate.Statements` bans `sorry`, `native_decide`, and custom axioms, and lives strictly flat in `Type 0`/`Prop` with **zero universe polymorphism**.
+* The executable witness/cycle checkers, constraint extractors, and total Bellman-Ford fallback (`verifyWitness`, `verifyNegativeCycle`, `extractConstraintsWithSC`, `buildEdges`, `relaxEdges`, `solveBellmanFordFallback`) depend on **zero axioms**.
+* The core soundness, total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on **zero `Classical.choice`** (using at most kernel `propext` and `Quot.sound`).
+* Every frozen verification contract in `NfValidate.Statements` bans `sorry`, `native_decide`, and custom axioms, guarantees total certification (`certified_stratification_total`, with no uncertified fallback branch), and lives strictly flat in `Type 0`/`Prop` with **zero universe polymorphism**.
 
 ## End-to-End SMT-LIB v2 Spec-Parity & Differential Pipeline
 

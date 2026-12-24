@@ -37,6 +37,9 @@ To reproduce these benchmarks locally on your designated hardware:
 # Execute CPU-bound Benchmarks
 cargo bench --bench holographic_swarm --manifest-path benches/monist-bench-cpu/Cargo.toml
 
-# Execute GPU-bound Benchmarks (Requires OpenCL runtime)
-cargo bench --bench latbol_simulation --manifest-path benches/monist-bench-gpu/Cargo.toml
+# Execute WGPU Interaction-Net Benchmark (Metal / Vulkan / DX12)
+cargo bench --bench wgpu_reduction --manifest-path benches/monist-bench-gpu/Cargo.toml
+
+# Execute Legacy OpenCL Benchmarks (Opt-in, requires OpenCL runtime)
+cargo bench --features experimental-ocl --bench latbol_simulation --manifest-path benches/monist-bench-gpu/Cargo.toml
 ```

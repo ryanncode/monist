@@ -250,7 +250,7 @@ ul.task-list li input[type="checkbox"] {
 <ul>
 <li><strong>Annihilation (<code>tag1 == tag2</code>):</strong> Colliding identical constructors or duplicators reclaim both nodes and connect their corresponding auxiliary ports directly.</li>
 <li><strong>Commutation (<code>tag1 != tag2</code>):</strong> When a duplicator commutes through a constructor, four fresh nodes and four wait-free linear wire variables (<code>TAG_VAR</code>) preserve and rewire every auxiliary port without losing downstream subgraphs.</li>
-<li><strong>Erasure Propagation &amp; Cycle GC:</strong> Eraser (<code>TAG_ERA</code>) interactions propagate cleanly into active children, followed by an isolated <code>cycle_gc</code> pass that detects and reclaims disconnected self-loop nodes directly in VRAM.</li>
+<li><strong>Erasure Propagation, Numeric Ops &amp; Multi-Node Cycle GC:</strong> Eraser (<code>TAG_ERA</code>) interactions propagate cleanly into active children, binary/unary <code>OPR</code> arithmetic and <code>SWI</code> zero/nonzero branching execute directly in the reduction kernel, and an isolated <code>cycle_gc</code> pass detects and reclaims arbitrary disconnected multi-node cycle islands in VRAM while preserving rooted graphs.</li>
 </ul>
 </section>
 </section>

@@ -100,16 +100,16 @@ Build the Python extension locally with `maturin develop --manifest-path crates/
 The workspace separates parsing, constraint geometry, theorem proving, GPU interaction nets, and language bindings into focused crates.
 
 ### 1. `monist-core` & `monist-parser`: The Oracle Layer
-Parses ASCII and Unicode NF formulas into a De Bruijn-indexed AST with resource budgets and macro expansion, extracts difference constraints, and solves stratification through a three-stage equality BFS, Tarjan SCC + Kahn DAG, and checked Bellman-Ford + exact Karp MCM pipeline. Every witness and negative cycle is verified at runtime, checked for representation invariance under renaming and operand permutation, and exported as standard SMT-LIB v2 with optional originating formula spec-parity metadata.
+Parses ASCII and Unicode NF formulas into a De Bruijn-indexed AST with resource budgets and macro expansion, extracts difference constraints, and solves stratification per quantifier scope through a three-stage equality BFS, Tarjan SCC + Kahn DAG, and checked Bellman-Ford + SCC-scoped exact Karp MCM pipeline (with a vertex-cap memory guard). Every witness and negative cycle is verified at runtime, checked for representation invariance under renaming and operand permutation, and exported as standard SMT-LIB v2 with optional originating formula spec-parity metadata.
 
 ### 2. `monist-comb`: The Interaction Net Backend
-Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevation, supports bounded CPU normalization, and lowers nets into 32-bit 2-SIC interaction graphs executed across portable WebGPU compute shaders (`reduce.wgsl`) with a matching CPU fallback. Includes a bounded-pole interactive realizability module (`realizability.rs`) mirrored in Lean's `UntypedComb.Realizability` to verify open-net convergence against Karp MCM step budgets across both CPU and GPU backends.
+Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevation, `Susp` thunk wrapping, and a law-bearing `InteractionMonoid` / `SCLattice` stability layer, and lowers nets into 32-bit 2-SIC interaction graphs executed across portable WebGPU compute shaders (`reduce.wgsl`) with a matching CPU fallback. Supports multi-node disconnected cycle garbage collection, `OPR`/`SWI` numeric operations, and a bounded-pole interactive realizability module (`realizability.rs`) mirrored in Lean's `UntypedComb.Realizability` to verify open-net convergence against Karp MCM step budgets across both CPU and GPU backends.
 
 ### 3. `monist-seq`: Sequent Calculus & ITP Engine
-Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, goal management, JSON proof-session persistence synchronized with Lean 4's `parse-strat`, and genuine bounded-pole convergence telemetry.
+Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, single-source REPL help, goal management, validated JSON proof-session persistence synchronized with Lean 4's `parse-strat`, and genuine bounded-pole convergence telemetry.
 
 ### 4. `monist-wasm` & `tools/monist-console`: WebAssembly & Interactive Console
-Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, a strict/SC-bedrock toggle, and guided NF tutorials.
+Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, a strict/SC-bedrock toggle, browser session persistence with JSON save/load, guided NF tutorials, and automatically verified Tactical Challenges.
 
 ### 5. `monist-python`: Python Bindings
 Exposes `Engine`, `evaluate_formula`, and `evaluate_formula_strict` to Python via PyO3, returning stratification verdicts, Karp MCM bounds, collision traces, and SMT-LIB v2 witnesses.

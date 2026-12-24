@@ -2,7 +2,7 @@
 
 **Interactive Theorem Prover & Convergence Telemetry**
 
-`monist-seq` implements the shared 20-tactic Interactive Theorem Prover (`ReplSession`) used identically by both `monist-cli` and the browser-based WebAssembly console (`monist-wasm`), synchronized 1-to-1 with Lean 4's `parse-strat`. It manages natural-deduction proof states, newest-first hypothesis shadowing, macro expansion, JSON session persistence, and topologically gated tactics such as `cut`, `sc_cut`, `stratify`, `elevate`, and `collapse_loop`.
+`monist-seq` implements the shared 20-tactic Interactive Theorem Prover (`ReplSession`) used identically by both `monist-cli` and the browser-based WebAssembly console (`monist-wasm`), synchronized 1-to-1 with Lean 4's `parse-strat`. It manages natural-deduction proof states, newest-first hypothesis shadowing, macro expansion, single-source canonical help (`help_lines()`), validated JSON session persistence (`to_json_string` / `from_json_str`), and topologically gated tactics such as `cut`, `sc_cut`, `stratify`, `elevate`, and `collapse_loop`.
 
 It also provides `telemetry.rs`, which pairs post-execution `GNet` inspection with `monist-comb`'s bounded-pole realizability classifier to report genuine convergence outcomes, remaining active pairs, and halt reasons rather than assuming unconditional execution success.
 

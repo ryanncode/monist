@@ -139,7 +139,7 @@ Proof accepted.
 * `eval <formula>`: Immediately test a formula for stratification loops and geometric friction without entering the tactical proof state.
 * `check_strat <formula>`: An alias/sandbox command to run the AST parser and Bellman-Ford algorithm on raw geometry instantly before proofs.
 * `assume <name> <formula>`: Register a named axiom into the global environment.
-* `deff <name>(<args>) := <formula>`: Define a macro with Kosaraju SCC pre-flattening, collapsing internal 0-weight edges into an optimized DAG to minimize topological evaluation overhead.
+* `deff <name>(<args>) := <formula>`: Define a macro validated through Tarjan SCC pre-flattening and weak stratification checks before expansion.
 
 ### Logical Tactics
 
@@ -242,7 +242,7 @@ let constraints = extract_constraints_aux(&self.arena, root_idx, 0, false);
 self.graph = GraphArena::from_constraints(&constraints);
 ```
 
-When you query for a diagnostic limit (`eval` or `step`), the engine collapses 0-weight sub-graphs (equalities) using Kosaraju's SCC algorithm and tests the geometry:
+When you query for a diagnostic limit (`eval` or `step`), the engine collapses 0-weight sub-graphs (equalities) using iterative Tarjan SCC contraction and tests the geometry:
 
 ```rust
 self.graph.collapse_scc_0_weight();

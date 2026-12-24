@@ -444,7 +444,7 @@ Proof accepted.</code></pre>
 <li><code>eval &lt;formula&gt;</code>: Immediately test a formula for stratification loops and geometric friction without entering the tactical proof state.</li>
 <li><code>check_strat &lt;formula&gt;</code>: An alias/sandbox command to run the AST parser and Bellman-Ford algorithm on raw geometry instantly before proofs.</li>
 <li><code>assume &lt;name&gt; &lt;formula&gt;</code>: Register a named axiom into the global environment.</li>
-<li><code>deff &lt;name&gt;(&lt;args&gt;) := &lt;formula&gt;</code>: Define a macro with Kosaraju SCC pre-flattening, collapsing internal 0-weight edges into an optimized DAG to minimize topological evaluation overhead.</li>
+<li><code>deff &lt;name&gt;(&lt;args&gt;) := &lt;formula&gt;</code>: Define a macro validated through Tarjan SCC pre-flattening and weak stratification checks before expansion.</li>
 </ul>
 </section>
 <section id="logical-tactics" class="level3" data-number="2.4.3">
@@ -554,7 +554,7 @@ Proof accepted.</code></pre>
 <span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">// Extract the topological matrix</span></span>
 <span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> constraints <span class="op">=</span> extract_constraints_aux(<span class="op">&amp;</span><span class="kw">self</span><span class="op">.</span>arena<span class="op">,</span> root_idx<span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="cn">false</span>)<span class="op">;</span></span>
 <span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="kw">self</span><span class="op">.</span>graph <span class="op">=</span> <span class="pp">GraphArena::</span>from_constraints(<span class="op">&amp;</span>constraints)<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>When you query for a diagnostic limit (<code>eval</code> or <code>step</code>), the engine collapses 0-weight sub-graphs (equalities) using Kosaraju’s SCC algorithm and tests the geometry:</p>
+<p>When you query for a diagnostic limit (<code>eval</code> or <code>step</code>), the engine collapses 0-weight sub-graphs (equalities) using iterative Tarjan SCC contraction and tests the geometry:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">self</span><span class="op">.</span>graph<span class="op">.</span>collapse_scc_0_weight()<span class="op">;</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="kw">let</span> <span class="cn">Some</span>(limits) <span class="op">=</span> <span class="pp">ExecutionLimits::</span>compute_for_graph(<span class="op">&amp;</span><span class="kw">self</span><span class="op">.</span>graph) <span class="op">{</span></span>

@@ -14,7 +14,7 @@ Each slot in the flat arena is explicitly classified via a `slot_kind` storage b
 
 * **Annihilation (`tag1 == tag2`):** Colliding identical constructors or duplicators reclaim both nodes and connect their corresponding auxiliary ports directly.
 * **Commutation (`tag1 != tag2`):** When a duplicator commutes through a constructor, four fresh nodes and four wait-free linear wire variables (`TAG_VAR`) preserve and rewire every auxiliary port without losing downstream subgraphs.
-* **Erasure Propagation & Cycle GC:** Eraser (`TAG_ERA`) interactions propagate cleanly into active children, followed by an isolated `cycle_gc` pass that detects and reclaims disconnected self-loop nodes directly in VRAM.
+* **Erasure Propagation, Numeric Ops & Multi-Node Cycle GC:** Eraser (`TAG_ERA`) interactions propagate cleanly into active children, binary/unary `OPR` arithmetic and `SWI` zero/nonzero branching execute directly in the reduction kernel, and an isolated `cycle_gc` pass detects and reclaims arbitrary disconnected multi-node cycle islands in VRAM while preserving rooted graphs.
 
 ## Bounded-Pole Interactive Realizability & Convergence Telemetry
 
