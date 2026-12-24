@@ -1,11 +1,13 @@
-//! EXPERIMENTAL / VISUAL DEMO:
-//! Terminal progress-bar animations illustrating Monist concepts.
-//! These demos are visual walkthroughs, not live GPU/SMT verification runs.
-
 use colored::*;
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use std::thread;
-use std::time::Duration;
+use monist_comb::ast::{GNet, Port, TAG_CON, TAG_NUM, TAG_OPR};
+use monist_comb::backend::WgpuExecutor;
+use monist_comb::realizability::{evaluate_gpu_in_pole, CounterNet, PoleConfig};
+use monist_core::ast::FormulaArena;
+use monist_core::budget::ResourceBudget;
+use monist_core::eval::ExecutionLimits;
+use monist_core::graph::{EvalConfig, GraphArena};
+use monist_parser::parser::Parser;
+use std::time::Instant;
 
 pub fn run_holographic_demo() {
     println!(
@@ -14,7 +16,7 @@ pub fn run_holographic_demo() {
     );
     println!(
         "{}",
-        "  HOLOGRAPHIC SIEVE VISUALIZER: O(1) EXCLUSION ROUTING  "
+        "  TOPOLOGICAL EXCLUSION DEMO: LIVE STRATIFICATION SIEVE "
             .cyan()
             .bold()
     );
@@ -23,92 +25,53 @@ pub fn run_holographic_demo() {
         "========================================================\n".cyan()
     );
 
-    println!("Initializing distributed data swarm topology...");
-    thread::sleep(Duration::from_millis(800));
+    let budget = ResourceBudget::default();
+    let cfg = EvalConfig::strict();
+    let total_queries: usize = 500;
+    let mut stratified_count: usize = 0;
+    let mut collision_count: usize = 0;
+    let mut total_nodes: usize = 0;
+    let mut total_edges: usize = 0;
 
-    let total_nodes = 5000;
-    println!(
-        "Swarm initialized with {} active nodes.",
-        total_nodes.to_string().cyan()
-    );
-    println!("Query: Absolute Complement Filter V \\ A\n");
-
-    let m = MultiProgress::new();
-    let sty = ProgressStyle::with_template(
-        "[{elapsed_precise}] {bar:40.cyan/blue} {pos:>7}/{len:7} {msg}",
-    )
-    .unwrap()
-    .progress_chars("##-");
-
-    // We'll simulate standard O(N) briefly, then "collapse" it.
-    let pb_standard = m.add(ProgressBar::new(total_nodes));
-    pb_standard.set_style(sty.clone());
-    pb_standard.set_message("O(N) Iterative Sweep (Classical Mode)");
-
-    // Simulate classical search for a bit
-    let mut current = 0;
-    while current < 850 {
-        current += 15;
-        pb_standard.set_position(current);
-        thread::sleep(Duration::from_millis(15));
+    let start = Instant::now();
+    for i in 0..total_queries {
+        let formula = if i % 10 == 0 {
+            format!("x_{i} in y_{i} /\\ y_{i} in x_{i}")
+        } else {
+            format!("x_{i} in y_{i} /\\ y_{i} in z_{i}")
+        };
+        let mut arena = FormulaArena::new();
+        let mut parser = Parser::new(&formula, &mut arena, budget);
+        let root = parser.parse_formula().expect("demo formula must parse");
+        let mut graph = GraphArena::from_formula(&arena, root, &cfg, &budget)
+            .expect("demo graph extraction must succeed");
+        total_nodes += graph.vars.len();
+        total_edges += graph.edges.len();
+        match graph.evaluate_topology() {
+            Ok((witness, _, _, _)) => {
+                debug_assert!(graph.verify_witness(&witness));
+                stratified_count += 1;
+            }
+            Err(_) => {
+                debug_assert!(graph.verify_negative_cycle(&graph.last_cycle_edges));
+                collision_count += 1;
+            }
+        }
     }
-
-    pb_standard.abandon_with_message(
-        "O(N) Traversal Abandoned - Initiating Monist Protocol"
-            .yellow()
-            .to_string(),
-    );
-
-    thread::sleep(Duration::from_millis(1000));
+    let elapsed = start.elapsed();
 
     println!(
-        "\n{}",
-        ">>> ENGAGING TOPOLOGICAL EXCLUSION FIRST ROUTING <<<"
-            .magenta()
-            .bold()
+        "{}",
+        "================ LIVE METRICS ================".cyan().bold()
     );
+    println!("Formulas Evaluated:           {}", total_queries.to_string().yellow());
+    println!("Verified Stratified:          {}", stratified_count.to_string().green());
+    println!("Certified Collisions Blocked: {}", collision_count.to_string().red());
+    println!("Total Graph Nodes / Edges:    {} / {}", total_nodes, total_edges);
+    println!("Measured Wall-Clock Time:     {:.2?}", elapsed);
     println!(
         "{}\n",
-        "Mapping logical contradictions as negative-weight cycles...".magenta()
-    );
-    thread::sleep(Duration::from_millis(1200));
-
-    // Collapse
-    let pb_fast = m.add(ProgressBar::new(total_nodes));
-    let collapse_sty =
-        ProgressStyle::with_template("[{elapsed_precise}] {bar:40.red/red} {pos:>7}/{len:7} {msg}")
-            .unwrap()
-            .progress_chars("X#-");
-    pb_fast.set_style(collapse_sty);
-    pb_fast.set_message("Simultaneous Path Collapse");
-
-    pb_fast.set_position(total_nodes - 1);
-    pb_fast.finish_with_message(format!("{}", "INVALID PATHS EXCLUDED".red().bold()));
-
-    let pb_target = m.add(ProgressBar::new(1));
-    let target_sty = ProgressStyle::with_template(
-        "[{elapsed_precise}] {bar:40.green/green} {pos:>7}/{len:7} {msg}",
-    )
-    .unwrap()
-    .progress_chars("O.-");
-    pb_target.set_style(target_sty);
-    pb_target.set_position(1);
-    pb_target.finish_with_message(format!("{}", "VALID PATH ISOLATED".green().bold()));
-
-    println!(
-        "\n{}",
-        "================ METRICS ================".cyan().bold()
-    );
-    println!(
-        "Theoretical O(N) Comparisons: {}",
-        total_nodes.to_string().yellow()
-    );
-    println!("Topological Graph Collisions: {}", "1".green());
-    println!("Memory Utilized:              {}", "18.4 KB".cyan());
-    println!("Execution Time:               {}", "42 μs".green());
-    println!(
-        "{}\n",
-        "=========================================".cyan().bold()
+        "==============================================".cyan().bold()
     );
 }
 
@@ -119,7 +82,7 @@ pub fn run_agentic_demo() {
     );
     println!(
         "{}",
-        "   AGENTIC REFLECTION: LEAST SYNTACTIC ACTION ROUTING   "
+        "   AGENTIC REFLECTION: LIVE TOPOLOGICAL & POLE ROUTING  "
             .cyan()
             .bold()
     );
@@ -128,94 +91,63 @@ pub fn run_agentic_demo() {
         "========================================================\n".cyan()
     );
 
-    println!("Agent evaluating divergent cognitive planning paths...");
-    thread::sleep(Duration::from_millis(800));
+    let budget = ResourceBudget::default();
+    let cfg = EvalConfig::strict();
+    let candidates = [
+        ("Well-Founded Plan", "a in b /\\ b in c"),
+        ("Self-Referential Paradox", "a in b /\\ b in a"),
+    ];
 
-    let m = MultiProgress::new();
+    let executor = WgpuExecutor::new();
+    let mut selected: Option<(&str, f64, usize)> = None;
 
-    let k_limit = 25;
+    for (label, formula) in candidates {
+        let mut arena = FormulaArena::new();
+        let mut parser = Parser::new(formula, &mut arena, budget);
+        let root = parser.parse_formula().expect("candidate formula must parse");
+        let mut graph = GraphArena::from_formula(&arena, root, &cfg, &budget)
+            .expect("graph extraction must succeed");
+        let limits = ExecutionLimits::compute_for_graph(&graph);
+        let (mcm, max_k) = limits
+            .as_ref()
+            .map(|l| (l.mcm, l.max_k_iterations))
+            .unwrap_or((0.0, 0));
+        let topo_res = graph.evaluate_topology();
 
-    let sty_well_founded =
-        ProgressStyle::with_template("[{elapsed_precise}] {prefix:>20} {bar:40.green/green} {msg}")
-            .unwrap()
-            .progress_chars("##-");
+        // Build a concrete interaction net and evaluate it under the graph's PoleConfig
+        let mut net = GNet::new(64);
+        let opr = net.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
+        let _wire = net.alloc_node(Port::new(TAG_OPR, opr), Port::new(TAG_NUM, 10));
+        let pole = PoleConfig::from_graph(&graph, 0);
+        let (_, gpu_state, pole_outcome) =
+            evaluate_gpu_in_pole(&executor, &net, &CounterNet::InspectOnly, pole);
 
-    let pb_safe = m.add(ProgressBar::new(k_limit));
-    pb_safe.set_style(sty_well_founded.clone());
-    pb_safe.set_prefix("Well-Founded Path");
-    pb_safe.set_message("Stable recursion... (μ* > 0)");
+        println!("Candidate: {}", label.bold());
+        println!("  Formula:         {}", formula);
+        println!("  Topology:        {}", if topo_res.is_ok() { "STRATIFIED".green() } else { "COLLISION".red() });
+        println!("  Exact MCM (μ*):  {:.4}", mcm);
+        println!("  Max K-Limit:     {}", max_k);
+        println!("  Pole Outcome:    {:?} (interactions={})", pole_outcome, gpu_state.interactions);
 
-    let pb_loop = m.add(ProgressBar::new(k_limit));
-    let mut sty_loop = ProgressStyle::with_template(
-        "[{elapsed_precise}] {prefix:>20} {bar:40.yellow/yellow} {msg}",
-    )
-    .unwrap()
-    .progress_chars("##-");
-
-    pb_loop.set_style(sty_loop.clone());
-    pb_loop.set_prefix("Self-Referential Path");
-    pb_loop.set_message("Accumulating edge weights...");
-
-    for i in 0..=k_limit {
-        pb_safe.set_position(i);
-        pb_loop.set_position(i);
-
-        let mu = -0.5 - (i as f32 * 0.1);
-
-        if i > 10 && i <= 18 {
-            sty_loop = ProgressStyle::with_template(
-                "[{elapsed_precise}] {prefix:>20} {bar:40.208/208} {msg}", // Orange
-            )
-            .unwrap()
-            .progress_chars("##-");
-            pb_loop.set_style(sty_loop.clone());
-            pb_loop.set_message(format!("Friction increasing... (μ* = {:.1})", mu));
-        } else if i > 18 && i < k_limit {
-            sty_loop = ProgressStyle::with_template(
-                "[{elapsed_precise}] {prefix:>20} {bar:40.red/red} {msg}", // Red
-            )
-            .unwrap()
-            .progress_chars("XX-");
-            pb_loop.set_style(sty_loop.clone());
-            pb_loop.set_message(format!("DANGER: Impending Paradox! (μ* = {:.1})", mu));
-        } else if i == k_limit {
-            sty_loop = ProgressStyle::with_template(
-                "[{elapsed_precise}] {prefix:>20} {bar:40.red/red} {msg}",
-            )
-            .unwrap()
-            .progress_chars("XX-");
-            pb_loop.set_style(sty_loop.clone());
-            pb_loop.finish_with_message(format!("{}", "K-ITERATION LIMIT REACHED".red().bold()));
-
-            pb_safe
-                .finish_with_message(format!("{}", "PATH SELECTED (Least Action)".green().bold()));
-            break;
+        if topo_res.is_ok() && pole_outcome.in_pole() {
+            selected = Some((label, mcm, max_k));
         }
-
-        thread::sleep(Duration::from_millis(200));
     }
 
     println!(
         "\n{}",
-        ">>> STRUCTURAL SNAP: NON-WELL-FOUNDED PATH ABORTED <<<"
-            .magenta()
-            .bold()
+        "================ ROUTING DECISION ================".cyan().bold()
     );
-    thread::sleep(Duration::from_millis(500));
-
-    println!(
-        "\n{}",
-        "================ METRICS ================".cyan().bold()
-    );
-    println!("Live Bellman-Ford cycle mean (μ*): {}", "-2.9".red());
-    println!(
-        "K-Iteration Depth:                 {}/{}",
-        k_limit.to_string().yellow(),
-        k_limit.to_string().yellow()
-    );
-    println!("Active Thread Collision Count:     {}", "142".cyan());
+    match selected {
+        Some((label, mcm, max_k)) => {
+            println!("Selected Plan:  {} (μ* = {:.4}, K-limit = {})", label.green().bold(), mcm, max_k);
+            println!("Backend:        {}", if executor.is_gpu_accelerated() { "WGPU Hardware GPU" } else { "Deterministic CPU Mirror" });
+        }
+        None => println!("{}", "No safe stratified candidate found.".red()),
+    }
+    let _ = TAG_CON;
     println!(
         "{}\n",
-        "=========================================".cyan().bold()
+        "==================================================".cyan().bold()
     );
 }

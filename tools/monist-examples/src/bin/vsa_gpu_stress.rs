@@ -1,7 +1,8 @@
+use monist_comb::backend::request_wgpu_device;
+use rand_distr::{Distribution, Normal};
 use std::borrow::Cow;
 use std::time::Instant;
 use wgpu::util::DeviceExt;
-use rand_distr::{Distribution, Normal};
 
 pub const D: usize = 10000;
 pub const NUM_VECTORS: usize = 1000; // 1000 vectors
@@ -31,23 +32,31 @@ fn main() {
 }
 
 async fn run_gpu_vsa(input_vectors: Vec<GpuVector>) {
-    let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("Failed to find WGPU adapter");
+    let Some((info, device, queue)) = request_wgpu_device().await else {
+        println!("No WGPU adapter detected; executing bounded CPU fallback pass...");
+        let start_time = Instant::now();
+        let mut out = vec![0.0f32; D];
+        for (dim_idx, slot) in out.iter_mut().enumerate() {
+            let mut acc = 0.0f32;
+            for v in input_vectors.iter().take(16) {
+                for window in 0..64 {
+                    let val = v.data[(dim_idx + window) % D];
+                    acc += if window % 2 == 0 { val } else { -val };
+                }
+            }
+            *slot = acc * 0.001;
+        }
+        println!(
+            "CPU Fallback Complete in {:.2} seconds. Output (first 5): {:?}",
+            start_time.elapsed().as_secs_f64(),
+            &out[0..5]
+        );
+        return;
+    };
 
-    println!("Detected Hardware Backend: {:?}", adapter.get_info().name);
-    println!("Backend Type: {:?}", adapter.get_info().backend);
-    println!("Device Type: {:?}", adapter.get_info().device_type);
-
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default(), None)
-        .await
-        .expect("Failed to create device");
+    println!("Detected Hardware Backend: {:?}", info.name);
+    println!("Backend Type: {:?}", info.backend);
+    println!("Device Type: {:?}", info.device_type);
 
     let shader_src = r#"
         @group(0) @binding(0) var<storage, read_write> swarm_data: array<f32>;

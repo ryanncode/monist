@@ -1,44 +1,41 @@
-//! EXPERIMENTAL / PROTOTYPE SIMULATION:
-//! Exploratory SPE / collider sketch using `monist-category` prototypes.
-//! Quarantined from the verified stratification & SMT-LIB v2 pipeline.
-
-use monist_category::spe::SpeArchitecture;
-use monist_comb::ir::Comb;
+use monist_comb::ast::{GNet, Port, TAG_CON, TAG_DUP, TAG_ERA, TAG_NUM, TAG_OPR};
+use monist_comb::backend::{count_active_wire_pairs, WgpuExecutor};
+use monist_comb::realizability::{evaluate_gpu_in_pole, CounterNet, PoleConfig};
+use std::time::Instant;
 
 fn main() {
-    println!("=== Collider Simulation & Strongly Cantorian Fixpoints ===");
+    println!("=== Interaction Net Collider & Bounded-Pole Realizability ===");
 
-    let spe = SpeArchitecture::new();
+    let mut net = GNet::new(128);
+    let opr_idx = net.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
+    let a_con = net.alloc_node(Port::new(TAG_NUM, 41), Port::new(TAG_ERA, 0));
+    let b_dup = net.alloc_node(Port::new(TAG_OPR, opr_idx), Port::new(TAG_ERA, 0));
+    let idx1 = net.alloc_node(Port::new(TAG_CON, a_con), Port::new(TAG_ERA, 0));
+    let idx2 = net.alloc_node(Port::new(TAG_DUP, b_dup), Port::new(TAG_ERA, 0));
+    let _wire = net.alloc_node(Port::new(TAG_DUP, idx1), Port::new(TAG_CON, idx2));
 
-    // Simulate a complex, non-well-founded internal logic structure
-    // that might otherwise lead to an Extensionality Collision.
-    // Example: A self-referential graph or an uncontrolled adjunction evaluation.
-    let unstable_logic = Comb::App(
-        Box::new(Comb::Terminal("Omega".to_string())),
-        Box::new(Comb::Terminal("Omega".to_string())),
-    );
+    let executor = WgpuExecutor::new();
+    let pole = PoleConfig::new(64, 0);
+    let start = Instant::now();
+    let (out_net, state, outcome) =
+        evaluate_gpu_in_pole(&executor, &net, &CounterNet::InspectOnly, pole);
+    let elapsed = start.elapsed();
 
-    println!("Initial Unstable Logic: \n{:?}\n", unstable_logic);
+    let remaining = count_active_wire_pairs(&out_net);
+    let step_ratio = state.interactions as f64 / pole.effective_limit().max(1) as f64;
 
-    // Safely resolve the collision via Strongly Cantorian (SC) Cut / Fixpoint
-    let sc_encapsulated = spe.encapsulate_sc(unstable_logic);
-
-    println!("SC Encapsulated Safe Boundary: \n{:?}\n", sc_encapsulated);
-
-    // Compute Dimensionless Resonance Magnitude (T_c / T_0)
-    // T_c: Execution Time or Topological complexity of the condensed bounded logic
-    // T_0: Time or complexity of the un-condensed execution (which would diverge or be much larger)
-    let t_c: f64 = 42.0; // Simulated encapsulated boundary size/time
-    let t_0: f64 = 1000.0; // Simulated unbounded limit
-
-    let resonance_magnitude = t_c / t_0;
-
-    println!("Topological Friction Complexity (T_c): {}", t_c);
-    println!("Unbounded Theoretical Complexity (T_0): {}", t_0);
     println!(
-        "Dimensionless Resonance Magnitude (T_c / T_0): {:.4}",
-        resonance_magnitude
+        "Backend:               {}",
+        if executor.is_gpu_accelerated() {
+            "WGPU Hardware GPU"
+        } else {
+            "Deterministic CPU Mirror"
+        }
     );
-
-    println!("\n[SUCCESS] Extensionality Collisions resolved via SC Fixpoints.");
+    println!("Interactions Executed: {}", state.interactions);
+    println!("Remaining Active Pairs:{}", remaining);
+    println!("Output Numeric Port:   {:?}", out_net.nodes[opr_idx as usize].port2());
+    println!("Pole Outcome:          {:?}", outcome);
+    println!("Bounded Step Ratio:    {:.4} (budget={})", step_ratio, pole.effective_limit());
+    println!("Measured Wall Time:    {:.2?}", elapsed);
 }

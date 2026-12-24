@@ -18,6 +18,7 @@
 
 use std::borrow::Cow;
 
+use monist_comb::backend::request_wgpu_device;
 use monist_comb::comblib::vsa_embed::{Codebook, HDCVector, D};
 use monist_core::ast::Var;
 use monist_core::graph::{GraphArena, ScopedVar};
@@ -237,142 +238,125 @@ async fn gpu_sic_bridge(
     codebook_entries: &[HDCVector],
     entry_names: &[String],
 ) -> Vec<(String, f32)> {
-    // Step 3a: Initialize WGPU
-    let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: None,
-        })
-        .await
-        .expect("Failed to find WGPU adapter");
-
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default(), None)
-        .await
-        .expect("Failed to create WGPU device");
-
-    // Step 3b: Compile custom SIC shader
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("SIC Dot Product Shader"),
-        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SIC_SHADER)),
-    });
-
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("SIC Pipeline"),
-        layout: None,
-        module: &shader,
-        entry_point: "sic_dot_product",
-    });
-
-    // Step 3c: Prepare GPU buffers
     let num_entries = codebook_entries.len();
-
-    // Residual buffer: D × f32
-    let residual_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Residual Buffer"),
-        contents: bytemuck::cast_slice(&residual.values),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-
-    // Codebook buffer: num_entries × D × f32 (flattened row-major)
-    let flat_codebook: Vec<f32> = codebook_entries
-        .iter()
-        .flat_map(|v| v.values.iter().copied())
-        .collect();
-
-    let codebook_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Codebook Buffer"),
-        contents: bytemuck::cast_slice(&flat_codebook),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-
-    // Scores buffer: num_entries × f32
-    let scores_init = vec![0.0f32; num_entries];
-    let scores_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Scores Buffer"),
-        contents: bytemuck::cast_slice(&scores_init),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-    });
-
-    // Params uniform: [num_entries, D, 0, 0]
-    let params: [u32; 4] = [num_entries as u32, D as u32, 0, 0];
-    let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Params Uniform"),
-        contents: bytemuck::cast_slice(&params),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-
-    // Step 3d: Create bind group
-    let bind_group_layout = pipeline.get_bind_group_layout(0);
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("SIC Bind Group"),
-        layout: &bind_group_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: residual_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: codebook_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: scores_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: params_buf.as_entire_binding(),
-            },
-        ],
-    });
-
-    // Step 3e: Dispatch compute pass
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("SIC Encoder"),
-    });
-
-    {
-        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("SIC Pass"),
-            timestamp_writes: None,
+    let scores: Vec<f32> = if let Some((_info, device, queue)) = request_wgpu_device().await {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("SIC Dot Product Shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SIC_SHADER)),
         });
-        cpass.set_pipeline(&pipeline);
-        cpass.set_bind_group(0, &bind_group, &[]);
-        // Dispatch enough workgroups to cover all entries
-        let workgroups = (num_entries as u32 + 255) / 256;
-        cpass.dispatch_workgroups(workgroups, 1, 1);
-    }
 
-    // Step 3f: Read back scores via staging buffer
-    let staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Staging Buffer"),
-        size: (num_entries * std::mem::size_of::<f32>()) as u64,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("SIC Pipeline"),
+            layout: None,
+            module: &shader,
+            entry_point: "sic_dot_product",
+        });
 
-    encoder.copy_buffer_to_buffer(
-        &scores_buf,
-        0,
-        &staging_buf,
-        0,
-        staging_buf.size(),
-    );
-    queue.submit(Some(encoder.finish()));
+        let residual_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Residual Buffer"),
+            contents: bytemuck::cast_slice(&residual.values),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
 
-    let buf_slice = staging_buf.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    buf_slice.map_async(wgpu::MapMode::Read, move |v| tx.send(v).unwrap());
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv().unwrap().unwrap();
+        let flat_codebook: Vec<f32> = codebook_entries
+            .iter()
+            .flat_map(|v| v.values.iter().copied())
+            .collect();
 
-    let data = buf_slice.get_mapped_range();
-    let scores: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
-    drop(data);
-    staging_buf.unmap();
+        let codebook_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Codebook Buffer"),
+            contents: bytemuck::cast_slice(&flat_codebook),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
+        let scores_init = vec![0.0f32; num_entries];
+        let scores_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Scores Buffer"),
+            contents: bytemuck::cast_slice(&scores_init),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let params: [u32; 4] = [num_entries as u32, D as u32, 0, 0];
+        let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Params Uniform"),
+            contents: bytemuck::cast_slice(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let bind_group_layout = pipeline.get_bind_group_layout(0);
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SIC Bind Group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: residual_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: codebook_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: scores_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: params_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("SIC Encoder"),
+        });
+
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("SIC Pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&pipeline);
+            cpass.set_bind_group(0, &bind_group, &[]);
+            let workgroups = (num_entries as u32 + 255) / 256;
+            cpass.dispatch_workgroups(workgroups, 1, 1);
+        }
+
+        let staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Staging Buffer"),
+            size: (num_entries * std::mem::size_of::<f32>()) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        encoder.copy_buffer_to_buffer(&scores_buf, 0, &staging_buf, 0, staging_buf.size());
+        queue.submit(Some(encoder.finish()));
+
+        let buf_slice = staging_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf_slice.map_async(wgpu::MapMode::Read, move |v| tx.send(v).unwrap());
+        device.poll(wgpu::Maintain::Wait);
+        rx.recv().unwrap().unwrap();
+
+        let data = buf_slice.get_mapped_range();
+        let out: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+        drop(data);
+        staging_buf.unmap();
+        out
+    } else {
+        println!("[SIC BRIDGE] No WGPU adapter available; using deterministic CPU dot products.");
+        codebook_entries
+            .iter()
+            .map(|entry| {
+                residual
+                    .values
+                    .iter()
+                    .zip(entry.values.iter())
+                    .map(|(a, b)| a * b)
+                    .sum()
+            })
+            .collect()
+    };
 
     // Step 3g: Threshold and identify anomalies
     // Compute normalization: max absolute score for confidence scaling

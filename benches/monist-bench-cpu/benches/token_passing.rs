@@ -1,74 +1,61 @@
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
-use monist_comb::ir::Comb;
+use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
+use monist_comb::ast::{GNet, Port, TAG_CON, TAG_NUM};
+use monist_core::ast::{Atomic, Formula, FormulaArena, Var};
+use monist_core::budget::ResourceBudget;
+use monist_core::graph::{EvalConfig, GraphArena};
 
-// Mimics a sequential token
-pub struct Token(u64);
-
-impl Token {
-    pub fn new() -> Self {
-        Token(0)
+fn build_stratification_chain(len: usize) -> (FormulaArena, usize) {
+    let mut arena = FormulaArena::new();
+    let mut acc = arena.add(Formula::Atom(Atomic::Mem(
+        Var::Free("v0".to_string()),
+        Var::Free("v1".to_string()),
+    )));
+    for i in 1..len {
+        let step = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free(format!("v{}", i)),
+            Var::Free(format!("v{}", i + 1)),
+        )));
+        acc = arena.add(Formula::Conj(acc, step));
     }
-
-    pub fn pass_with_effect<F>(&mut self, f: F)
-    where
-        F: FnOnce(),
-    {
-        // Execute the side effect
-        f();
-        // Advance token state
-        self.0 = self.0.wrapping_add(1);
-    }
-
-    pub fn get_state(&self) -> u64 {
-        self.0
-    }
+    (arena, acc)
 }
 
-// Generates a mock pure reduction (e.g., deeply nested AST)
-fn generate_pure_reductions(depth: usize) -> Comb {
-    let mut comb = Comb::Var("x".to_string());
-    for _ in 0..depth {
-        comb = Comb::S.app(Comb::K).app(comb);
-    }
-    comb
-}
-
-fn bench_token_passing(c: &mut Criterion) {
-    let mut group = c.benchmark_group("Token-Passing Throughput");
+fn bench_gnet_and_topology(c: &mut Criterion) {
+    let mut group = c.benchmark_group("Interaction-Net & Topology Throughput");
     group.sample_size(10);
-    group.warm_up_time(std::time::Duration::from_millis(500));
+    group.warm_up_time(std::time::Duration::from_millis(300));
     group.measurement_time(std::time::Duration::from_secs(1));
 
-    for size in [100, 500, 1000].iter() {
-        group.bench_with_input(
-            BenchmarkId::new("intertwined_io", size),
-            size,
-            |b, &size| {
-                b.iter(|| {
-                    let mut token = Token::new();
-                    let mut side_effect_counter = 0;
+    for size in [64usize, 256, 512].iter() {
+        group.bench_with_input(BenchmarkId::new("gnet_annihilation_pairs", size), size, |b, &size| {
+            b.iter(|| {
+                let mut net = GNet::new(size * 4 + 16);
+                for i in 0..size {
+                    let v1 = net.alloc_var();
+                    let v2 = net.alloc_var();
+                    let n1 = net.alloc_node(Port::new(0, v1), Port::new(0, v2));
+                    let n2 = net.alloc_node(Port::new(TAG_NUM, i as u32), Port::new(TAG_NUM, (i + 1) as u32));
+                    net.link(Port::new(TAG_CON, n1), Port::new(TAG_CON, n2));
+                }
+                let iters = net.reduce(size * 2, 0).expect("reduction must succeed");
+                black_box(iters);
+            });
+        });
 
-                    for _ in 0..size {
-                        // 1. Sequential side-effect (guarded by token)
-                        token.pass_with_effect(|| {
-                            side_effect_counter += 1;
-                            black_box(side_effect_counter);
-                        });
-
-                        // 2. Pure interaction net reduction (mocked by AST traversal/abstraction)
-                        let expr = generate_pure_reductions(10);
-                        let abstracted = expr.abstract_var("x");
-                        black_box(abstracted);
-                    }
-
-                    black_box(token.get_state());
-                });
-            },
-        );
+        group.bench_with_input(BenchmarkId::new("topology_chain_eval", size), size, |b, &size| {
+            let (arena, root) = build_stratification_chain(size);
+            let budget = ResourceBudget::default();
+            let cfg = EvalConfig::strict();
+            b.iter(|| {
+                let mut g = GraphArena::from_formula(&arena, root, &cfg, &budget).unwrap();
+                let res = g.evaluate_topology().expect("chain must stratify");
+                black_box(res.0.len());
+            });
+        });
     }
 
     group.finish();
 }
 
-criterion_group!(benches, bench_token_passing);
+criterion_group!(benches, bench_gnet_and_topology);
 criterion_main!(benches);

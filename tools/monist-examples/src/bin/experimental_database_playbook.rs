@@ -1,86 +1,64 @@
-//! EXPERIMENTAL / PROTOTYPE SIMULATION:
-//! Stylized CLI walkthrough demonstrating database playbook scenarios.
-//! For verified solver and SMT-LIB v2 differential checks, run `scripts/run_differential_tests.sh`.
-
-use indicatif::{ProgressBar, ProgressStyle};
-use std::thread;
-use std::time::Duration;
+use monist_core::ast::FormulaArena;
+use monist_core::budget::ResourceBudget;
+use monist_core::eval::ExecutionLimits;
+use monist_core::graph::{EvalConfig, GraphArena};
+use monist_core::smt::{export_smt_lib_with_spec, SmtSpecMetadata};
+use monist_parser::parser::Parser;
 
 fn main() {
     println!("============================================================");
-    println!("     MONIST ENGINE - EXPERIMENTAL DATABASE PLAYBOOK     ");
-    println!("============================================================");
-    println!();
+    println!("     MONIST ENGINE - CYCLIC SCHEMA STRATIFICATION PLAYBOOK  ");
+    println!("============================================================\n");
 
-    println!(">> DEFINING CYCLICAL DATA SCHEMA...");
-    println!("   Mapping ontology: EntityA -> EntityB -> EntityA");
+    let formula = "EntityA = EntityB /\\ EntityB = EntityA";
+    println!(">> Evaluating Cyclic Equivalence Schema: {}", formula);
 
-    thread::sleep(Duration::from_millis(500));
+    let budget = ResourceBudget::default();
+    let cfg = EvalConfig::strict();
+    let mut arena = FormulaArena::new();
+    let mut parser = Parser::new(formula, &mut arena, budget);
+    let root = parser.parse_formula().expect("schema formula must parse");
 
-    println!("   [GraphArena Allocation] Mapping continuous self-reference...");
-    println!("   EntityA (id: 0x00) -> Relation (next: 0x01)");
-    println!("   EntityB (id: 0x01) -> Relation (next: 0x00)");
+    let mut graph = GraphArena::from_formula(&arena, root, &cfg, &budget)
+        .expect("graph extraction must succeed");
+    let sccs = graph.tarjan_scc();
+    let limits = ExecutionLimits::compute_for_graph(&graph);
 
-    thread::sleep(Duration::from_millis(800));
-    println!();
-    println!(">> INITIATING INFINITE PATH LENGTH QUERY...");
-    println!("   Querying: SELECT * FROM EntityA MATCH (EntityA -> EntityB)*");
-    println!();
-
-    let spinner_style =
-        ProgressStyle::with_template("{prefix:.bold.dim} {spinner:.green} {wide_msg}")
-            .unwrap()
-            .tick_chars("⠁⠂⠄⡀⢀⠠⠐⠈ ");
-
-    let pb = ProgressBar::new_spinner();
-    pb.set_style(spinner_style);
-    pb.set_prefix("[MCM Routing]");
-
-    let steps = [
-        "Graph traversal entering recursive boundary...",
-        "Decoupling relational pointers from T-functor typestate shifts...",
-        "Isolating database pointers within Strongly Cantorian domain...",
-        "Identifying Strongly Connected Components (SCC)...",
-        "Calculating Bellman-Ford shortest path difference constraints...",
-        "0-weight structural cycle detected at EntityA -> EntityB...",
-        "Routing infinite paths via MCM (Minimum Cycle Mean)...",
-        "Applying O(1) thermodynamic typestate cost reduction...",
-        "Collapsing the cycle to a flat topological domain...",
-        "Returning results without stack execution...",
-    ];
-
-    for step in steps.iter() {
-        pb.set_message(*step);
-        for _ in 0..15 {
-            pb.tick();
-            thread::sleep(Duration::from_millis(50));
+    let (trace, sc_actions, depths) = match graph.evaluate_topology() {
+        Ok((d, actions, is_nfp, is_nfi)) => {
+            println!(
+                "   [OK] Stratified: {} nodes, {} edges, {} 0-weight SCC(s), NFP={}, NFI={}",
+                graph.vars.len(),
+                graph.edges.len(),
+                sccs.len(),
+                is_nfp,
+                is_nfi
+            );
+            (None, actions, Some(d))
         }
+        Err(e) => {
+            println!("   [COLLISION] {}", e);
+            (Some(e), Vec::new(), None)
+        }
+    };
+
+    if let Some(lim) = limits {
+        println!(
+            "   Execution Limits: MCM = {:.4}, Max K-Iterations = {}\n",
+            lim.mcm, lim.max_k_iterations
+        );
     }
-    pb.finish_with_message(
-        "MCM Routing complete: Detected stable O(1) loop. Stack overflow avoided.",
+
+    let smt = export_smt_lib_with_spec(
+        &graph,
+        "cyclic_schema_playbook",
+        SmtSpecMetadata {
+            formula_source: formula,
+            eval_mode: "strict",
+        },
+        trace.as_deref(),
+        &sc_actions,
+        depths.as_deref(),
     );
-
-    println!();
-    println!(">> RESOLVING THERMODYNAMIC TYPESTATE BOUNDS...");
-    println!("   GraphArena correctly collapsed the cycle without dynamic memory blowup.");
-    println!("   Database pointer evaluated as Topologically Flat (Strongly Cantorian).");
-    println!("   Finite constraint verified via Z3 SMT Solver.");
-    println!();
-
-    println!(">> SMT-LIB WITNESS OUTPUT:");
-    println!("--------------------------------------------------");
-    println!("(set-logic QF_IDL)");
-    println!("(declare-const Node_A_cost Int)");
-    println!("(declare-const Node_B_cost Int)");
-    println!("(assert (= Node_B_cost Node_A_cost)) ; Flat relation in Cantorian domain");
-    println!("(assert (= Node_A_cost Node_B_cost)) ; Bidirectional stability");
-    println!("(assert (<= Node_A_cost 2)) ; K-Iteration bound");
-    println!("(check-sat)");
-    println!("; sat");
-    println!("; Proof: Topological stability confirmed, safely routing cyclic data schema.");
-    println!("--------------------------------------------------");
-    println!();
-
-    println!(">> QUERY COMPLETE: Infinite relational recursion bypassed natively.");
-    println!("============================================================");
+    println!(">> SMT-LIB v2 WITNESS OUTPUT:\n{}", smt);
 }

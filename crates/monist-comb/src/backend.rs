@@ -100,6 +100,26 @@ struct GpuContext {
     gc_pipeline: wgpu::ComputePipeline,
 }
 
+/// Shared WGPU adapter/device acquisition helper for standalone GPU demos and tools.
+/// Returns `None` cleanly in headless or sandboxed environments so callers can fall back
+/// to CPU execution without panicking.
+pub async fn request_wgpu_device() -> Option<(wgpu::AdapterInfo, wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::default();
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+        })
+        .await?;
+    let info = adapter.get_info();
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor::default(), None)
+        .await
+        .ok()?;
+    Some((info, device, queue))
+}
+
 /// Interaction Net reduction executor backed by WGPU compute shaders (`reduce.wgsl`),
 /// with a deterministic CPU fallback implementing the exact same rewrite + `cycle_gc`
 /// semantics when no GPU adapter is present (e.g., headless CI or sandboxed environments).
