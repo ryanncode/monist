@@ -509,39 +509,74 @@ impl WgpuExecutor {
                         out_net.nodes[w4 as usize] = Node::new(Port::new(tag1, n4), b2);
                         slot_kinds[w4 as usize] = KIND_WIRE;
                     }
-                } else if tag1 >= TAG_CON && tag2 == TAG_NUM {
-                    let idx1 = p1.val() as usize;
-                    let num_val = p2.val();
-                    if idx1 >= arena_len {
+                } else if (tag1 >= TAG_CON && tag2 == TAG_NUM) || (tag2 >= TAG_CON && tag1 == TAG_NUM) {
+                    let (op_tag, op_idx, num_val) = if tag1 >= TAG_CON {
+                        (tag1, p1.val() as usize, p2.val())
+                    } else {
+                        (tag2, p2.val() as usize, p1.val())
+                    };
+                    if op_idx >= arena_len {
                         continue;
                     }
-                    out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                    slot_kinds[wire_idx] = KIND_FREE;
-                    if tag1 == TAG_OPR {
+                    if op_tag == TAG_OPR {
                         pass_interactions += 1;
-                        out_net.nodes[idx1] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_NUM, num_val + 1));
+                        let a1 = out_net.nodes[op_idx].port1();
+                        let a2 = out_net.nodes[op_idx].port2();
+                        let res_val = if a1.tag() == TAG_NUM && a1.val() > 0 {
+                            (num_val.wrapping_add(a1.val())) & 0x1FFF_FFFF
+                        } else {
+                            (num_val.wrapping_add(1)) & 0x1FFF_FFFF
+                        };
+                        out_net.nodes[wire_idx] =
+                            Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                        slot_kinds[wire_idx] = KIND_FREE;
                         out_net.free_list.push(wire_idx as u32);
-                    } else if tag1 == TAG_SWI {
+                        if is_active_or_var(a2) {
+                            out_net.nodes[op_idx] = Node::new(a2, Port::new(TAG_NUM, res_val));
+                            slot_kinds[op_idx] = KIND_WIRE;
+                        } else {
+                            out_net.nodes[op_idx] =
+                                Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_NUM, res_val));
+                            slot_kinds[op_idx] = KIND_NODE;
+                        }
+                    } else if op_tag == TAG_SWI {
                         pass_interactions += 1;
-                        out_net.nodes[idx1] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                        out_net.free_list.push(wire_idx as u32);
-                    }
-                } else if tag2 >= TAG_CON && tag1 == TAG_NUM {
-                    let idx2 = p2.val() as usize;
-                    let num_val = p1.val();
-                    if idx2 >= arena_len {
-                        continue;
-                    }
-                    out_net.nodes[wire_idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                    slot_kinds[wire_idx] = KIND_FREE;
-                    if tag2 == TAG_OPR {
-                        pass_interactions += 1;
-                        out_net.nodes[idx2] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_NUM, num_val + 1));
-                        out_net.free_list.push(wire_idx as u32);
-                    } else if tag2 == TAG_SWI {
-                        pass_interactions += 1;
-                        out_net.nodes[idx2] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                        out_net.free_list.push(wire_idx as u32);
+                        let z_branch = out_net.nodes[op_idx].port1();
+                        let nz_branch = out_net.nodes[op_idx].port2();
+                        if num_val == 0 {
+                            if is_active_or_var(nz_branch) {
+                                out_net.nodes[wire_idx] =
+                                    Node::new(nz_branch, Port::new(TAG_ERA, 0));
+                                slot_kinds[wire_idx] = KIND_WIRE;
+                            } else {
+                                out_net.nodes[wire_idx] =
+                                    Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                                slot_kinds[wire_idx] = KIND_FREE;
+                                out_net.free_list.push(wire_idx as u32);
+                            }
+                            out_net.nodes[op_idx] = Node::new(Port::new(TAG_ERA, 0), z_branch);
+                            slot_kinds[op_idx] = KIND_NODE;
+                        } else {
+                            if is_active_or_var(z_branch) {
+                                out_net.nodes[wire_idx] =
+                                    Node::new(z_branch, Port::new(TAG_ERA, 0));
+                                slot_kinds[wire_idx] = KIND_WIRE;
+                            } else {
+                                out_net.nodes[wire_idx] =
+                                    Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                                slot_kinds[wire_idx] = KIND_FREE;
+                                out_net.free_list.push(wire_idx as u32);
+                            }
+                            if is_active_or_var(nz_branch) {
+                                out_net.nodes[op_idx] =
+                                    Node::new(nz_branch, Port::new(TAG_NUM, num_val - 1));
+                                slot_kinds[op_idx] = KIND_WIRE;
+                            } else {
+                                out_net.nodes[op_idx] =
+                                    Node::new(Port::new(TAG_ERA, 0), nz_branch);
+                                slot_kinds[op_idx] = KIND_NODE;
+                            }
+                        }
                     }
                 } else if (tag1 >= TAG_CON && tag2 == TAG_ERA) || (tag2 >= TAG_CON && tag1 == TAG_ERA) {
                     let target_idx = if tag1 >= TAG_CON { p1.val() } else { p2.val() } as usize;
@@ -580,21 +615,94 @@ impl WgpuExecutor {
             }
         }
 
-        // Cycle Garbage Collection pass (mirrors `cycle_gc` in reduce.wgsl)
+        // Multi-node disconnected Cycle Garbage Collection pass (exact mirror of `cycle_gc` in reduce.wgsl)
+        const MAX_GC_ISLAND: usize = 32;
         for idx in 0..arena_len {
-            let p1 = out_net.nodes[idx].port1();
-            let p2 = out_net.nodes[idx].port2();
-            if p1.0 == EMPTY_PORT || p2.0 == EMPTY_PORT {
+            if slot_kinds[idx] == KIND_FREE {
                 continue;
             }
-            if p1.tag() >= TAG_CON
-                && p2.tag() >= TAG_CON
-                && p1.val() as usize == idx
-                && p2.val() as usize == idx
+            let init_p1 = out_net.nodes[idx].port1();
+            let init_p2 = out_net.nodes[idx].port2();
+            if init_p1.0 == EMPTY_PORT
+                || init_p2.0 == EMPTY_PORT
+                || init_p1.tag() < TAG_CON
+                || init_p2.tag() < TAG_CON
             {
-                out_net.nodes[idx] = Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
-                slot_kinds[idx] = KIND_FREE;
-                out_net.free_list.push(idx as u32);
+                continue;
+            }
+
+            let mut visited: Vec<usize> = Vec::with_capacity(MAX_GC_ISLAND);
+            visited.push(idx);
+            let mut head = 0usize;
+            let mut min_id = idx;
+            let mut closed = true;
+
+            while head < visited.len() {
+                let cur = visited[head];
+                head += 1;
+                if slot_kinds[cur] == KIND_FREE {
+                    closed = false;
+                    break;
+                }
+                let cp1 = out_net.nodes[cur].port1();
+                let cp2 = out_net.nodes[cur].port2();
+                if cp1.0 == EMPTY_PORT
+                    || cp2.0 == EMPTY_PORT
+                    || cp1.tag() < TAG_CON
+                    || cp2.tag() < TAG_CON
+                {
+                    closed = false;
+                    break;
+                }
+                for nxt in [cp1.val() as usize, cp2.val() as usize] {
+                    if nxt >= arena_len {
+                        closed = false;
+                        break;
+                    }
+                    if !visited.contains(&nxt) {
+                        if visited.len() >= MAX_GC_ISLAND {
+                            closed = false;
+                            break;
+                        }
+                        visited.push(nxt);
+                        if nxt < min_id {
+                            min_id = nxt;
+                        }
+                    }
+                }
+                if !closed {
+                    break;
+                }
+            }
+
+            if !closed || idx != min_id {
+                continue;
+            }
+
+            let mut has_external_ref = false;
+            for other in 0..arena_len {
+                if slot_kinds[other] == KIND_FREE || visited.contains(&other) {
+                    continue;
+                }
+                let op1 = out_net.nodes[other].port1();
+                let op2 = out_net.nodes[other].port2();
+                if (op1.0 != EMPTY_PORT && op1.tag() >= TAG_CON && visited.contains(&(op1.val() as usize)))
+                    || (op2.0 != EMPTY_PORT
+                        && op2.tag() >= TAG_CON
+                        && visited.contains(&(op2.val() as usize)))
+                {
+                    has_external_ref = true;
+                    break;
+                }
+            }
+
+            if !has_external_ref {
+                for &member in &visited {
+                    out_net.nodes[member] =
+                        Node::new(Port::new(TAG_ERA, 0), Port::new(TAG_ERA, 0));
+                    slot_kinds[member] = KIND_FREE;
+                    out_net.free_list.push(member as u32);
+                }
             }
         }
 

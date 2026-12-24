@@ -246,14 +246,55 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
 
         if (tag1 == TAG_OPR) {
             atomicAdd(&state.interactions, 1u);
-            atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
-            atomic_write_port(idx1, 2u, make_port(TAG_NUM, num_val + 1u));
+            let a1 = atomicLoad(&arena[idx1].port1);
+            let a2 = atomicLoad(&arena[idx1].port2);
+            var res_val: u32 = (num_val + 1u) & 0x1FFFFFFFu;
+            if (get_tag(a1) == TAG_NUM && get_val(a1) > 0u) {
+                res_val = (num_val + get_val(a1)) & 0x1FFFFFFFu;
+            }
             push_free(wire_idx);
+            if (is_active_or_var(a2)) {
+                atomic_write_port(idx1, 1u, a2);
+                atomic_write_port(idx1, 2u, make_port(TAG_NUM, res_val));
+                atomicStore(&slot_kind[idx1], KIND_WIRE);
+            } else {
+                atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
+                atomic_write_port(idx1, 2u, make_port(TAG_NUM, res_val));
+                atomicStore(&slot_kind[idx1], KIND_NODE);
+            }
         } else if (tag1 == TAG_SWI) {
             atomicAdd(&state.interactions, 1u);
-            atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
-            atomic_write_port(idx1, 2u, make_port(TAG_ERA, 0u));
-            push_free(wire_idx);
+            let z_branch = atomicLoad(&arena[idx1].port1);
+            let nz_branch = atomicLoad(&arena[idx1].port2);
+            if (num_val == 0u) {
+                if (is_active_or_var(nz_branch)) {
+                    atomic_write_port(wire_idx, 1u, nz_branch);
+                    atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+                    atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+                } else {
+                    push_free(wire_idx);
+                }
+                atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
+                atomic_write_port(idx1, 2u, z_branch);
+                atomicStore(&slot_kind[idx1], KIND_NODE);
+            } else {
+                if (is_active_or_var(z_branch)) {
+                    atomic_write_port(wire_idx, 1u, z_branch);
+                    atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+                    atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+                } else {
+                    push_free(wire_idx);
+                }
+                if (is_active_or_var(nz_branch)) {
+                    atomic_write_port(idx1, 1u, nz_branch);
+                    atomic_write_port(idx1, 2u, make_port(TAG_NUM, num_val - 1u));
+                    atomicStore(&slot_kind[idx1], KIND_WIRE);
+                } else {
+                    atomic_write_port(idx1, 1u, make_port(TAG_ERA, 0u));
+                    atomic_write_port(idx1, 2u, nz_branch);
+                    atomicStore(&slot_kind[idx1], KIND_NODE);
+                }
+            }
         }
     } else if (tag2 >= TAG_CON && tag1 == TAG_NUM) {
         let idx2 = get_val(p2);
@@ -266,14 +307,55 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
 
         if (tag2 == TAG_OPR) {
             atomicAdd(&state.interactions, 1u);
-            atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
-            atomic_write_port(idx2, 2u, make_port(TAG_NUM, num_val + 1u));
+            let a1 = atomicLoad(&arena[idx2].port1);
+            let a2 = atomicLoad(&arena[idx2].port2);
+            var res_val: u32 = (num_val + 1u) & 0x1FFFFFFFu;
+            if (get_tag(a1) == TAG_NUM && get_val(a1) > 0u) {
+                res_val = (num_val + get_val(a1)) & 0x1FFFFFFFu;
+            }
             push_free(wire_idx);
+            if (is_active_or_var(a2)) {
+                atomic_write_port(idx2, 1u, a2);
+                atomic_write_port(idx2, 2u, make_port(TAG_NUM, res_val));
+                atomicStore(&slot_kind[idx2], KIND_WIRE);
+            } else {
+                atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
+                atomic_write_port(idx2, 2u, make_port(TAG_NUM, res_val));
+                atomicStore(&slot_kind[idx2], KIND_NODE);
+            }
         } else if (tag2 == TAG_SWI) {
             atomicAdd(&state.interactions, 1u);
-            atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
-            atomic_write_port(idx2, 2u, make_port(TAG_ERA, 0u));
-            push_free(wire_idx);
+            let z_branch = atomicLoad(&arena[idx2].port1);
+            let nz_branch = atomicLoad(&arena[idx2].port2);
+            if (num_val == 0u) {
+                if (is_active_or_var(nz_branch)) {
+                    atomic_write_port(wire_idx, 1u, nz_branch);
+                    atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+                    atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+                } else {
+                    push_free(wire_idx);
+                }
+                atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
+                atomic_write_port(idx2, 2u, z_branch);
+                atomicStore(&slot_kind[idx2], KIND_NODE);
+            } else {
+                if (is_active_or_var(z_branch)) {
+                    atomic_write_port(wire_idx, 1u, z_branch);
+                    atomic_write_port(wire_idx, 2u, make_port(TAG_ERA, 0u));
+                    atomicStore(&slot_kind[wire_idx], KIND_WIRE);
+                } else {
+                    push_free(wire_idx);
+                }
+                if (is_active_or_var(nz_branch)) {
+                    atomic_write_port(idx2, 1u, nz_branch);
+                    atomic_write_port(idx2, 2u, make_port(TAG_NUM, num_val - 1u));
+                    atomicStore(&slot_kind[idx2], KIND_WIRE);
+                } else {
+                    atomic_write_port(idx2, 1u, make_port(TAG_ERA, 0u));
+                    atomic_write_port(idx2, 2u, nz_branch);
+                    atomicStore(&slot_kind[idx2], KIND_NODE);
+                }
+            }
         }
     } else if ((tag1 >= TAG_CON && tag2 == TAG_ERA) || (tag2 >= TAG_CON && tag1 == TAG_ERA)) {
         let target_idx = select(get_val(p2), get_val(p1), tag1 >= TAG_CON);
@@ -307,30 +389,122 @@ fn try_link(wire_idx: u32, p1: u32, p2: u32) {
     }
 }
 
+const MAX_GC_ISLAND: u32 = 32u;
+
 @compute @workgroup_size(64)
 fn cycle_gc(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let idx = global_id.x;
-    if (idx >= arrayLength(&arena)) {
+    let arena_len = arrayLength(&arena);
+    if (idx >= arena_len) {
+        return;
+    }
+    if (atomicLoad(&slot_kind[idx]) == KIND_FREE) {
         return;
     }
 
-    let p1 = atomicLoad(&arena[idx].port1);
-    let p2 = atomicLoad(&arena[idx].port2);
-    if (p1 == EMPTY_PORT || p2 == EMPTY_PORT) {
+    let init_p1 = atomicLoad(&arena[idx].port1);
+    let init_p2 = atomicLoad(&arena[idx].port2);
+    if (init_p1 == EMPTY_PORT || init_p2 == EMPTY_PORT) {
         return;
     }
-    let tag1 = get_tag(p1);
-    let tag2 = get_tag(p2);
+    if (get_tag(init_p1) < TAG_CON || get_tag(init_p2) < TAG_CON) {
+        return;
+    }
 
-    // Detect isolated self-referencing cycle (both ports point back to idx)
-    if (tag1 >= TAG_CON && tag2 >= TAG_CON) {
-        let val1 = get_val(p1);
-        let val2 = get_val(p2);
-        if (val1 == idx && val2 == idx) {
-            atomic_write_port(idx, 1u, make_port(TAG_ERA, 0u));
-            atomic_write_port(idx, 2u, make_port(TAG_ERA, 0u));
-            push_free(idx);
+    // Bounded forward closure from `idx`: every member must point strictly to other
+    // arena nodes (tag >= TAG_CON) inside the closed island.
+    var visited: array<u32, 32>;
+    visited[0] = idx;
+    var count: u32 = 1u;
+    var head: u32 = 0u;
+    var min_id: u32 = idx;
+
+    while (head < count) {
+        let cur = visited[head];
+        head = head + 1u;
+        if (atomicLoad(&slot_kind[cur]) == KIND_FREE) {
+            return;
         }
+        let cp1 = atomicLoad(&arena[cur].port1);
+        let cp2 = atomicLoad(&arena[cur].port2);
+        if (cp1 == EMPTY_PORT || cp2 == EMPTY_PORT) {
+            return;
+        }
+        if (get_tag(cp1) < TAG_CON || get_tag(cp2) < TAG_CON) {
+            return;
+        }
+        let targets = array<u32, 2>(get_val(cp1), get_val(cp2));
+        for (var ti = 0u; ti < 2u; ti = ti + 1u) {
+            let nxt = targets[ti];
+            if (nxt >= arena_len) {
+                return;
+            }
+            var seen = false;
+            for (var vi = 0u; vi < count; vi = vi + 1u) {
+                if (visited[vi] == nxt) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                if (count >= MAX_GC_ISLAND) {
+                    return;
+                }
+                visited[count] = nxt;
+                count = count + 1u;
+                if (nxt < min_id) {
+                    min_id = nxt;
+                }
+            }
+        }
+    }
+
+    // Only the canonical minimum-index thread reclaims the island (zero double-free race)
+    if (idx != min_id) {
+        return;
+    }
+
+    // Verify no live external slot references any node in this closed island
+    for (var other = 0u; other < arena_len; other = other + 1u) {
+        if (atomicLoad(&slot_kind[other]) == KIND_FREE) {
+            continue;
+        }
+        var in_island = false;
+        for (var vi = 0u; vi < count; vi = vi + 1u) {
+            if (visited[vi] == other) {
+                in_island = true;
+                break;
+            }
+        }
+        if (in_island) {
+            continue;
+        }
+        let op1 = atomicLoad(&arena[other].port1);
+        let op2 = atomicLoad(&arena[other].port2);
+        if (op1 != EMPTY_PORT && get_tag(op1) >= TAG_CON) {
+            let v1 = get_val(op1);
+            for (var vi = 0u; vi < count; vi = vi + 1u) {
+                if (visited[vi] == v1) {
+                    return;
+                }
+            }
+        }
+        if (op2 != EMPTY_PORT && get_tag(op2) >= TAG_CON) {
+            let v2 = get_val(op2);
+            for (var vi = 0u; vi < count; vi = vi + 1u) {
+                if (visited[vi] == v2) {
+                    return;
+                }
+            }
+        }
+    }
+
+    // Reclaim every node in the verified disconnected cycle island
+    for (var vi = 0u; vi < count; vi = vi + 1u) {
+        let member = visited[vi];
+        atomic_write_port(member, 1u, make_port(TAG_ERA, 0u));
+        atomic_write_port(member, 2u, make_port(TAG_ERA, 0u));
+        push_free(member);
     }
 }
 

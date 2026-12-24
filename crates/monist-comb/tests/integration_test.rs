@@ -1,4 +1,4 @@
-use monist_comb::ast::{GNet, Node, Port, TAG_CON, TAG_DUP, TAG_ERA, TAG_NUM, TAG_OPR};
+use monist_comb::ast::{GNet, Node, Port, TAG_CON, TAG_DUP, TAG_ERA, TAG_NUM, TAG_OPR, TAG_SWI};
 use monist_comb::backend::{count_active_wire_pairs, WgpuExecutor};
 use monist_comb::ir::Comb;
 use monist_comb::realizability::{
@@ -26,45 +26,117 @@ mod tests {
 
     #[test]
     fn test_numeric_primitives() {
-        // Test OPR + NUM rewrite rule
+        // Test OPR + NUM binary addition (10 + 5 = 15) and unary successor (10 + 1 = 11)
         let mut gnet = GNet::new(100);
 
-        // OPR node
-        let opr_idx = gnet.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
-        // Wire connecting OPR main port to NUM port
-        let _wire_idx = gnet.alloc_node(Port::new(TAG_OPR, opr_idx), Port::new(TAG_NUM, 10));
+        let add_opr = gnet.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
+        let _wire_add = gnet.alloc_node(Port::new(TAG_OPR, add_opr), Port::new(TAG_NUM, 10));
 
-        // Trigger execution
+        let inc_opr = gnet.alloc_node(Port::new(TAG_NUM, 0), Port::new(TAG_NUM, 0));
+        let _wire_inc = gnet.alloc_node(Port::new(TAG_OPR, inc_opr), Port::new(TAG_NUM, 10));
+
+        let (cpu_net, cpu_state) = WgpuExecutor::execute_cpu_fallback(&gnet);
+        assert!(cpu_state.interactions >= 2);
+        assert_eq!(cpu_net.nodes[add_opr as usize].port1().tag(), TAG_ERA);
+        assert_eq!(cpu_net.nodes[add_opr as usize].port2(), Port::new(TAG_NUM, 15));
+        assert_eq!(cpu_net.nodes[inc_opr as usize].port2(), Port::new(TAG_NUM, 11));
+
         let executor = WgpuExecutor::new();
-        let (out_net, state) = executor.execute(&gnet);
+        let (gpu_net, gpu_state) = executor.execute(&gnet);
+        assert!(gpu_state.interactions >= 2);
+        assert_eq!(gpu_net.nodes[add_opr as usize].port1().tag(), TAG_ERA);
+        assert_eq!(gpu_net.nodes[add_opr as usize].port2(), Port::new(TAG_NUM, 15));
+        assert_eq!(gpu_net.nodes[inc_opr as usize].port2(), Port::new(TAG_NUM, 11));
+    }
 
-        // It should have performed at least 1 interaction
-        assert!(state.interactions > 0);
+    #[test]
+    fn test_swi_zero_and_nonzero_branching_gpu_and_cpu() {
+        let mut gnet = GNet::new(128);
 
-        // The OPR node should be erased
-        assert_eq!(out_net.nodes[opr_idx as usize].port1().tag(), TAG_ERA);
-        // And the result should be updated with dummy math (num_val + 1 = 10 + 1 = 11)
-        assert_eq!(out_net.nodes[opr_idx as usize].port2().tag(), TAG_NUM);
-        assert_eq!(out_net.nodes[opr_idx as usize].port2().val(), 11);
+        // Zero branch: SWI(NUM 100, OPR(NUM 5, 0)) <-> NUM 0 => selects NUM 100 and erases OPR
+        let unused_opr = gnet.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
+        let swi_zero = gnet.alloc_node(Port::new(TAG_NUM, 100), Port::new(TAG_OPR, unused_opr));
+        let _w_zero = gnet.alloc_node(Port::new(TAG_SWI, swi_zero), Port::new(TAG_NUM, 0));
+
+        // Nonzero branch: SWI(NUM 999, OPR(NUM 5, 0)) <-> NUM 8 => applies OPR(5) to (8 - 1) = 12
+        let active_opr = gnet.alloc_node(Port::new(TAG_NUM, 5), Port::new(TAG_NUM, 0));
+        let swi_nz = gnet.alloc_node(Port::new(TAG_NUM, 999), Port::new(TAG_OPR, active_opr));
+        let _w_nz = gnet.alloc_node(Port::new(TAG_SWI, swi_nz), Port::new(TAG_NUM, 8));
+
+        let (cpu_net, _) = WgpuExecutor::execute_cpu_fallback(&gnet);
+        assert_eq!(cpu_net.nodes[swi_zero as usize].port2(), Port::new(TAG_NUM, 100));
+        assert_eq!(cpu_net.nodes[unused_opr as usize].port1().tag(), TAG_ERA);
+        assert_eq!(cpu_net.nodes[active_opr as usize].port2(), Port::new(TAG_NUM, 12));
+
+        let executor = WgpuExecutor::new();
+        let (gpu_net, _) = executor.execute(&gnet);
+        assert_eq!(gpu_net.nodes[swi_zero as usize].port2(), Port::new(TAG_NUM, 100));
+        assert_eq!(gpu_net.nodes[unused_opr as usize].port1().tag(), TAG_ERA);
+        assert_eq!(gpu_net.nodes[active_opr as usize].port2(), Port::new(TAG_NUM, 12));
     }
 
     #[test]
     fn test_cycle_garbage_collection() {
-        // Test cyclic memory reclamation
-        let mut gnet = GNet::new(100);
+        let mut gnet = GNet::new(128);
 
-        // Allocate a node and manually make it point to itself
-        // ( simulating a disconnected cyclic loop )
-        let cycle_idx = gnet.alloc_node(Port(0), Port(0));
-        gnet.nodes[cycle_idx as usize] =
-            Node::new(Port::new(TAG_CON, cycle_idx), Port::new(TAG_CON, cycle_idx));
+        // 1-node disconnected self-loop
+        let c1 = gnet.alloc_node(Port(0), Port(0));
+        gnet.nodes[c1 as usize] = Node::new(Port::new(TAG_CON, c1), Port::new(TAG_CON, c1));
+
+        // 2-node disconnected cycle island (a <-> b)
+        let c2_a = gnet.alloc_node(Port(0), Port(0));
+        let c2_b = gnet.alloc_node(Port(0), Port(0));
+        gnet.nodes[c2_a as usize] = Node::new(Port::new(TAG_CON, c2_b), Port::new(TAG_CON, c2_b));
+        gnet.nodes[c2_b as usize] = Node::new(Port::new(TAG_CON, c2_a), Port::new(TAG_CON, c2_a));
+
+        // 3-node disconnected cycle island (x -> y -> z -> x)
+        let c3_x = gnet.alloc_node(Port(0), Port(0));
+        let c3_y = gnet.alloc_node(Port(0), Port(0));
+        let c3_z = gnet.alloc_node(Port(0), Port(0));
+        gnet.nodes[c3_x as usize] = Node::new(Port::new(TAG_CON, c3_y), Port::new(TAG_CON, c3_z));
+        gnet.nodes[c3_y as usize] = Node::new(Port::new(TAG_CON, c3_z), Port::new(TAG_CON, c3_x));
+        gnet.nodes[c3_z as usize] = Node::new(Port::new(TAG_CON, c3_x), Port::new(TAG_CON, c3_y));
+
+        // Live rooted node referencing a 2-node cycle MUST NOT be reclaimed
+        let live_a = gnet.alloc_node(Port(0), Port(0));
+        let live_b = gnet.alloc_node(Port(0), Port(0));
+        gnet.nodes[live_a as usize] =
+            Node::new(Port::new(TAG_CON, live_b), Port::new(TAG_CON, live_b));
+        gnet.nodes[live_b as usize] =
+            Node::new(Port::new(TAG_CON, live_a), Port::new(TAG_CON, live_a));
+        let _root_anchor = gnet.alloc_node(Port::new(TAG_NUM, 77), Port::new(TAG_CON, live_a));
+
+        let check = |out_net: &GNet, label: &str| {
+            for &idx in &[c1, c2_a, c2_b, c3_x, c3_y, c3_z] {
+                assert_eq!(
+                    out_net.nodes[idx as usize].port1().tag(),
+                    TAG_ERA,
+                    "{}: disconnected cycle node {} not reclaimed",
+                    label,
+                    idx
+                );
+                assert_eq!(
+                    out_net.nodes[idx as usize].port2().tag(),
+                    TAG_ERA,
+                    "{}: disconnected cycle node {} not reclaimed",
+                    label,
+                    idx
+                );
+            }
+            assert_eq!(
+                out_net.nodes[live_a as usize].port1().tag(),
+                TAG_CON,
+                "{}: rooted live cycle was falsely reclaimed",
+                label
+            );
+        };
+
+        let (cpu_net, _) = WgpuExecutor::execute_cpu_fallback(&gnet);
+        check(&cpu_net, "CPU");
 
         let executor = WgpuExecutor::new();
-        let (out_net, _state) = executor.execute(&gnet);
-
-        // The GC pass should have detected the self-loop and erased it
-        assert_eq!(out_net.nodes[cycle_idx as usize].port1().tag(), TAG_ERA);
-        assert_eq!(out_net.nodes[cycle_idx as usize].port2().tag(), TAG_ERA);
+        let (gpu_net, _) = executor.execute(&gnet);
+        check(&gpu_net, "WGPU");
     }
 
     /// Adversarial commutation wire-preservation test (verified on BOTH CPU fallback and WGPU/Metal):
