@@ -349,8 +349,11 @@ impl<'a> Parser<'a> {
             self.bound_vars.pop();
             self.expect_token(Token::RBrace, "to close set comprehension")?;
             self.leave_depth();
-            let comp_node = self.alloc(Formula::Comp(scope_id, var, body))?;
             let witness = self.fresh_synth("__comp");
+            let comp_mem =
+                self.alloc(Formula::Atom(Atomic::Mem(Var::Bound(0), witness.clone())))?;
+            let linked_body = self.alloc(Formula::Conj(comp_mem, body))?;
+            let comp_node = self.alloc(Formula::Comp(scope_id, var, linked_body))?;
             return Ok(ParsedTerm {
                 var: witness,
                 guard: Some(comp_node),

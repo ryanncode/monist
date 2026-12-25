@@ -217,13 +217,42 @@ fn collect_positive_stcan_guards(
     Ok(())
 }
 
+pub fn lookup_binder_scope(binder_scopes: &[usize], k: usize) -> Option<usize> {
+    binder_scopes.get(k).copied()
+}
+
+/// Resolves a variable to its canonical defining-binder vertex `ScopedVar(Var, scope)`:
+/// - Free, closed-constant, and free-`stCan` variables live at global scope `0` so
+///   outer parameters share one stratum across nested quantifiers and comprehensions.
+/// - Bound variables `Var::Bound(k)` / `Var::StCanBound(k, i)` resolve to the `k`-th
+///   enclosing binder's unique `scope_id`, canonicalized at bound index `0` so outer
+///   bound variables stay unified across nested binders while sibling binders stay isolated.
+pub fn resolve_scoped_var(binder_scopes: &[usize], v: &Var) -> ScopedVar {
+    match v {
+        Var::Free(s) => ScopedVar(Var::Free(s.clone()), 0),
+        Var::ConstOcc(c, i) => ScopedVar(Var::ConstOcc(c.clone(), *i), 0),
+        Var::StCanFree(x, i) => ScopedVar(Var::StCanFree(x.clone(), *i), 0),
+        Var::Bound(k) => match lookup_binder_scope(binder_scopes, *k) {
+            Some(s) => ScopedVar(Var::Bound(0), s),
+            None => ScopedVar(Var::Bound(k.saturating_sub(binder_scopes.len())), 0),
+        },
+        Var::StCanBound(k, i) => match lookup_binder_scope(binder_scopes, *k) {
+            Some(s) => ScopedVar(Var::StCanBound(0, *i), s),
+            None => ScopedVar(
+                Var::StCanBound(k.saturating_sub(binder_scopes.len()), *i),
+                0,
+            ),
+        },
+    }
+}
+
 fn desugar_var(
     cfg: &EvalConfig,
     g_free: &[String],
     g_bound: &[usize],
     occ: &mut usize,
     v: &Var,
-    scope: usize,
+    binder_scopes: &[usize],
     actions: &mut Vec<String>,
 ) -> Var {
     match v {
@@ -231,19 +260,23 @@ fn desugar_var(
             if cfg.closed_constants.iter().any(|c| c == s) {
                 let id = *occ;
                 *occ += 1;
+                let nv = Var::ConstOcc(s.clone(), id);
+                let sv = resolve_scoped_var(binder_scopes, &nv);
                 actions.push(format!(
                     "Closed constant {} → {}#{} at scope {} (conservative pure NF)",
-                    s, s, id, scope
+                    s, s, id, sv.1
                 ));
-                Var::ConstOcc(s.clone(), id)
+                nv
             } else if cfg.stcan_vars.iter().any(|x| x == s) || g_free.iter().any(|x| x == s) {
                 let id = *occ;
                 *occ += 1;
+                let nv = Var::StCanFree(s.clone(), id);
+                let sv = resolve_scoped_var(binder_scopes, &nv);
                 actions.push(format!(
                     "Nominal stCan variable {} → {}#{} at scope {}",
-                    s, s, id, scope
+                    s, s, id, sv.1
                 ));
-                Var::StCanFree(s.clone(), id)
+                nv
             } else {
                 Var::Free(s.clone())
             }
@@ -252,11 +285,17 @@ fn desugar_var(
             if g_bound.contains(k) {
                 let id = *occ;
                 *occ += 1;
+                let nv = Var::StCanBound(*k, id);
+                let sv = resolve_scoped_var(binder_scopes, &nv);
+                let idx_label = match sv.0 {
+                    Var::StCanBound(rk, _) => rk,
+                    _ => *k,
+                };
                 actions.push(format!(
                     "Nominal stCan bound b{} → b{}#{} at scope {}",
-                    k, k, id, scope
+                    idx_label, idx_label, id, sv.1
                 ));
-                Var::StCanBound(*k, id)
+                nv
             } else {
                 Var::Bound(*k)
             }
@@ -271,51 +310,51 @@ fn desugar_atomic(
     g_bound: &[usize],
     occ: &mut usize,
     atomic: &Atomic,
-    scope: usize,
+    binder_scopes: &[usize],
     actions: &mut Vec<String>,
 ) -> Atomic {
     match atomic {
         Atomic::Lt(x, y) => Atomic::Lt(
-            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, binder_scopes, actions),
         ),
         Atomic::Eq(x, y) => Atomic::Eq(
-            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, binder_scopes, actions),
         ),
         Atomic::Mem(x, y) => Atomic::Mem(
-            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, binder_scopes, actions),
         ),
         Atomic::QPair(p, x, y) => Atomic::QPair(
-            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, p, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, binder_scopes, actions),
         ),
         Atomic::QProj1(z, p) => Atomic::QProj1(
-            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, z, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, p, binder_scopes, actions),
         ),
         Atomic::QProj2(z, p) => Atomic::QProj2(
-            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, z, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, p, binder_scopes, actions),
         ),
         Atomic::App(z, u, v) => Atomic::App(
-            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, u, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, v, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, z, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, u, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, v, binder_scopes, actions),
         ),
         Atomic::Lam(z, x, t) => Atomic::Lam(
-            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
-            desugar_var(cfg, g_free, g_bound, occ, t, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, z, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, binder_scopes, actions),
+            desugar_var(cfg, g_free, g_bound, occ, t, binder_scopes, actions),
         ),
     }
 }
 
 pub fn extract_atom_constraints(
     atomic: &Atomic,
-    scope: usize,
+    binder_scopes: &[usize],
     in_comp: bool,
     budget: &ResourceBudget,
     vars: &mut Vec<ScopedVar>,
@@ -349,16 +388,16 @@ pub fn extract_atom_constraints(
 
     match atomic {
         Atomic::Eq(x, y) => {
-            let sx = ScopedVar(x.clone(), scope);
-            let sy = ScopedVar(y.clone(), scope);
+            let sx = resolve_scoped_var(binder_scopes, x);
+            let sy = resolve_scoped_var(binder_scopes, y);
             record_var(sx.clone());
             record_var(sy.clone());
             push_edge(sx.clone(), sy.clone(), 0, false)?;
             push_edge(sy, sx, 0, false)?;
         }
         Atomic::Mem(x, y) => {
-            let sx = ScopedVar(x.clone(), scope);
-            let sy = ScopedVar(y.clone(), scope);
+            let sx = resolve_scoped_var(binder_scopes, x);
+            let sy = resolve_scoped_var(binder_scopes, y);
             record_var(sx.clone());
             record_var(sy.clone());
             push_edge(sx.clone(), sy.clone(), 1, false)?;
@@ -366,16 +405,16 @@ pub fn extract_atom_constraints(
         }
         Atomic::Lt(x, y) => {
             // x < y  =>  d[x] <= d[y] - 1  =>  directed edge y -> x (-1)
-            let sx = ScopedVar(x.clone(), scope);
-            let sy = ScopedVar(y.clone(), scope);
+            let sx = resolve_scoped_var(binder_scopes, x);
+            let sy = resolve_scoped_var(binder_scopes, y);
             record_var(sx.clone());
             record_var(sy.clone());
             push_edge(sy, sx, -1, true)?;
         }
         Atomic::QPair(p, x, y) => {
-            let sp = ScopedVar(p.clone(), scope);
-            let sx = ScopedVar(x.clone(), scope);
-            let sy = ScopedVar(y.clone(), scope);
+            let sp = resolve_scoped_var(binder_scopes, p);
+            let sx = resolve_scoped_var(binder_scopes, x);
+            let sy = resolve_scoped_var(binder_scopes, y);
             record_var(sp.clone());
             record_var(sx.clone());
             record_var(sy.clone());
@@ -385,16 +424,16 @@ pub fn extract_atom_constraints(
             push_edge(sy, sp, 0, false)?;
         }
         Atomic::QProj1(z, p) => {
-            let sz = ScopedVar(z.clone(), scope);
-            let sp = ScopedVar(p.clone(), scope);
+            let sz = resolve_scoped_var(binder_scopes, z);
+            let sp = resolve_scoped_var(binder_scopes, p);
             record_var(sz.clone());
             record_var(sp.clone());
             push_edge(sz.clone(), sp.clone(), 0, false)?;
             push_edge(sp, sz, 0, false)?;
         }
         Atomic::QProj2(z, p) => {
-            let sz = ScopedVar(z.clone(), scope);
-            let sp = ScopedVar(p.clone(), scope);
+            let sz = resolve_scoped_var(binder_scopes, z);
+            let sp = resolve_scoped_var(binder_scopes, p);
             record_var(sz.clone());
             record_var(sp.clone());
             push_edge(sz.clone(), sp.clone(), 0, false)?;
@@ -402,9 +441,9 @@ pub fn extract_atom_constraints(
         }
         Atomic::App(z, u, v) => {
             // z = u(v): d[z] = d[v] (bidirectional 0) and d[u] <= d[v] + 1 (directed v -> u (+1))
-            let sz = ScopedVar(z.clone(), scope);
-            let su = ScopedVar(u.clone(), scope);
-            let sv = ScopedVar(v.clone(), scope);
+            let sz = resolve_scoped_var(binder_scopes, z);
+            let su = resolve_scoped_var(binder_scopes, u);
+            let sv = resolve_scoped_var(binder_scopes, v);
             record_var(sz.clone());
             record_var(su.clone());
             record_var(sv.clone());
@@ -414,9 +453,9 @@ pub fn extract_atom_constraints(
         }
         Atomic::Lam(z, x, t) => {
             // z = \x. t: d[t] = d[x] (bidirectional 0) and d[z] <= d[x] + 1 (directed x -> z (+1))
-            let sz = ScopedVar(z.clone(), scope);
-            let sx = ScopedVar(x.clone(), scope);
-            let st = ScopedVar(t.clone(), scope);
+            let sz = resolve_scoped_var(binder_scopes, z);
+            let sx = resolve_scoped_var(binder_scopes, x);
+            let st = resolve_scoped_var(binder_scopes, t);
             record_var(sz.clone());
             record_var(sx.clone());
             record_var(st.clone());
@@ -431,11 +470,11 @@ pub fn extract_atom_constraints(
 /// Canonical, non-panicking constraint extraction across all subformulas.
 /// Runs deterministic `desugar_formula` (verified closed-constant occurrence splitting
 /// + positive `conj`/`impl`-LHS stCan guarding) and extracts pure 1937 Quine weak
-/// stratification constraints with zero edge deletion.
+/// stratification constraints with zero edge deletion and defining-binder scoping.
 pub fn extract_constraints_checked(
     arena: &FormulaArena,
     formula_idx: usize,
-    scope: usize,
+    _scope: usize,
     in_comp: bool,
     cfg: &EvalConfig,
     budget: &ResourceBudget,
@@ -453,7 +492,7 @@ pub fn extract_constraints_checked(
     fn visit(
         arena: &FormulaArena,
         idx: usize,
-        scope: usize,
+        binder_scopes: &[usize],
         in_comp: bool,
         depth: usize,
         cfg: &EvalConfig,
@@ -480,11 +519,18 @@ pub fn extract_constraints_checked(
 
         match formula {
             Formula::Atom(atomic) => {
-                let desugared =
-                    desugar_atomic(cfg, g_free, g_bound, occ, atomic, scope, desugar_actions);
+                let desugared = desugar_atomic(
+                    cfg,
+                    g_free,
+                    g_bound,
+                    occ,
+                    atomic,
+                    binder_scopes,
+                    desugar_actions,
+                );
                 extract_atom_constraints(
                     &desugared,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     budget,
                     vars,
@@ -496,7 +542,7 @@ pub fn extract_constraints_checked(
             Formula::Neg(inner) => visit(
                 arena,
                 *inner,
-                scope,
+                binder_scopes,
                 in_comp,
                 depth + 1,
                 cfg,
@@ -534,7 +580,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *l,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -551,7 +597,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *r,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -570,7 +616,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *l,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -587,7 +633,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *r,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -606,7 +652,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *l,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -634,7 +680,7 @@ pub fn extract_constraints_checked(
                 visit(
                     arena,
                     *r,
-                    scope,
+                    binder_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -651,10 +697,13 @@ pub fn extract_constraints_checked(
             }
             Formula::Univ(n, _, inner) | Formula::Exist(n, _, inner) => {
                 let shifted_bound: Vec<usize> = g_bound.iter().map(|&k| k + 1).collect();
+                let mut next_scopes = Vec::with_capacity(binder_scopes.len() + 1);
+                next_scopes.push(*n);
+                next_scopes.extend_from_slice(binder_scopes);
                 visit(
                     arena,
                     *inner,
-                    *n,
+                    &next_scopes,
                     in_comp,
                     depth + 1,
                     cfg,
@@ -671,10 +720,13 @@ pub fn extract_constraints_checked(
             }
             Formula::Comp(n, _, inner) => {
                 let shifted_bound: Vec<usize> = g_bound.iter().map(|&k| k + 1).collect();
+                let mut next_scopes = Vec::with_capacity(binder_scopes.len() + 1);
+                next_scopes.push(*n);
+                next_scopes.extend_from_slice(binder_scopes);
                 visit(
                     arena,
                     *inner,
-                    *n,
+                    &next_scopes,
                     true,
                     depth + 1,
                     cfg,
@@ -695,7 +747,7 @@ pub fn extract_constraints_checked(
     visit(
         arena,
         formula_idx,
-        scope,
+        &[],
         in_comp,
         0,
         cfg,
@@ -1858,8 +1910,8 @@ mod negative_control_tests {
         assert!(g.verify_witness(&depths));
         let ix = g.var_to_idx[&ScopedVar(Var::Free("x".into()), 0)];
         let iz = g.var_to_idx[&ScopedVar(Var::Free("z".into()), 0)];
-        let ia = g.var_to_idx[&ScopedVar(Var::Free("a".into()), 1)];
-        let ib = g.var_to_idx[&ScopedVar(Var::Free("b".into()), 1)];
+        let ia = g.var_to_idx[&ScopedVar(Var::Free("a".into()), 0)];
+        let ib = g.var_to_idx[&ScopedVar(Var::Free("b".into()), 0)];
         assert_eq!(depths[iz] - depths[ix], 2);
         assert!(depths[ia] <= depths[ib] - 1);
 
@@ -1881,5 +1933,66 @@ mod negative_control_tests {
         let err = g_bad.evaluate_topology().expect_err("scope 1 contradiction must fail");
         assert!(err.contains("Extensionality Collision"));
         assert!(g_bad.verify_negative_cycle(&g_bad.last_cycle_edges));
+    }
+
+    #[test]
+    fn test_defining_binder_scoping_catches_cross_binder_contradictions() {
+        let budget = ResourceBudget::default();
+
+        // 1. Free variables across a quantifier: x ∈ y ∧ ∀z. (y ∈ x) MUST fail
+        let mut arena = FormulaArena::new();
+        let xy = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free("x".into()),
+            Var::Free("y".into()),
+        )));
+        let yx = arena.add(Formula::Atom(Atomic::Mem(
+            Var::Free("y".into()),
+            Var::Free("x".into()),
+        )));
+        let fz = arena.add(Formula::Univ(1, "z".into(), yx));
+        let root1 = arena.add(Formula::Conj(xy, fz));
+        let mut g1 = GraphArena::from_formula(&arena, root1, &EvalConfig::default(), &budget).unwrap();
+        assert!(
+            g1.evaluate_topology().is_err(),
+            "Free variables must share strata across quantifiers"
+        );
+
+        // 2. Outer bound variable across nested quantifier: ∀x. (x ∈ y ∧ ∃z. (y ∈ x)) MUST fail
+        let mut arena2 = FormulaArena::new();
+        let b0_y = arena2.add(Formula::Atom(Atomic::Mem(
+            Var::Bound(0),
+            Var::Free("y".into()),
+        )));
+        let y_b1 = arena2.add(Formula::Atom(Atomic::Mem(
+            Var::Free("y".into()),
+            Var::Bound(1),
+        )));
+        let ez = arena2.add(Formula::Exist(2, "z".into(), y_b1));
+        let inner = arena2.add(Formula::Conj(b0_y, ez));
+        let root2 = arena2.add(Formula::Univ(1, "x".into(), inner));
+        let mut g2 = GraphArena::from_formula(&arena2, root2, &EvalConfig::default(), &budget).unwrap();
+        assert!(
+            g2.evaluate_topology().is_err(),
+            "Outer bound variables must share strata across nested binders"
+        );
+
+        // 3. Sibling binders remain independent: (∀x. x ∈ y) ∧ (∀x. y ∈ x) MUST stratify
+        let mut arena3 = FormulaArena::new();
+        let b0_y_l = arena3.add(Formula::Atom(Atomic::Mem(
+            Var::Bound(0),
+            Var::Free("y".into()),
+        )));
+        let y_b0_r = arena3.add(Formula::Atom(Atomic::Mem(
+            Var::Free("y".into()),
+            Var::Bound(0),
+        )));
+        let u1 = arena3.add(Formula::Univ(1, "x".into(), b0_y_l));
+        let u2 = arena3.add(Formula::Univ(2, "x".into(), y_b0_r));
+        let root3 = arena3.add(Formula::Conj(u1, u2));
+        let mut g3 = GraphArena::from_formula(&arena3, root3, &EvalConfig::default(), &budget).unwrap();
+        let (depths, _, _, _) = g3
+            .evaluate_topology()
+            .expect("Sibling quantifiers must remain independent");
+        assert!(g3.verify_witness(&depths));
     }
 }
