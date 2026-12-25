@@ -81,6 +81,8 @@ impl<'a> Compiler<'a> {
     fn resolve_var_key(var: &Var, env: &[(String, usize)]) -> (String, usize) {
         match var {
             Var::Free(name) => (name.clone(), 0),
+            Var::ConstOcc(name, occ) => (format!("{}#{}", name, occ), 0),
+            Var::StCanFree(name, occ) => (format!("{}#{}", name, occ), 0),
             Var::Bound(idx) => {
                 if let Some(pos) = env.len().checked_sub(1 + *idx) {
                     env[pos].clone()
@@ -88,6 +90,7 @@ impl<'a> Compiler<'a> {
                     (format!("b{}", idx), 0)
                 }
             }
+            Var::StCanBound(idx, occ) => (format!("b{}#{}", idx, occ), 0),
         }
     }
 

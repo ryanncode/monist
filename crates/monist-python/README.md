@@ -12,18 +12,28 @@ pytest crates/monist-python/tests/test_eval.py
 ## API
 
 ```python
-from monist_python import Engine, evaluate_formula, evaluate_formula_strict
+from monist_python import (
+    Engine,
+    evaluate_formula,
+    evaluate_formula_strict,
+    evaluate_formula_counting,
+)
 
-# Default SC-Bedrock mode (V pre-registered outside comprehensions)
+# Default Pure NF mode (verified closed constants V, Empty via conservative desugaring)
 res = evaluate_formula("V in V")
 assert res.is_stratified
+print(res.verdict_label)  # STRATIFIED (Pure NF — Closed-Constant Desugaring)
 
-# Strict pure Quine NF mode
+# Raw strict syntactic mode (zero desugaring)
 strict_res = evaluate_formula_strict("V in V")
 assert not strict_res.is_stratified
 
-# Configurable engine
-engine = Engine(enable_sc_bedrock=True, sc_constants=["V", "Omega"])
+# Opt-in Axiom of Counting mode (N as Strongly Cantorian domain)
+ind = evaluate_formula_counting("{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}")
+assert ind.is_stratified
+
+# Custom engine (registering "V" in stcan_domains raises ValueError per Specker's theorem)
+engine = Engine(stcan_domains=["N"], stcan_vars=["Omega"])
 q = engine.evaluate("Omega in Omega")
 assert q.is_stratified
 print(q.smt_witness)

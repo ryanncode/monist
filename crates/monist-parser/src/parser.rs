@@ -172,7 +172,8 @@ impl<'a> Parser<'a> {
     fn shift_bound_var(v: &Var, delta: usize) -> Var {
         match v {
             Var::Bound(k) => Var::Bound(k + delta),
-            Var::Free(s) => Var::Free(s.clone()),
+            Var::StCanBound(k, occ) => Var::StCanBound(k + delta, *occ),
+            other => other.clone(),
         }
     }
 

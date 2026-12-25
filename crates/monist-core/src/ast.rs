@@ -1,11 +1,19 @@
 /// Represents a variable in the logical formula.
-/// Variables can either be freely named (`Free`) or bound to a De Bruijn index (`Bound`).
+/// Raw parsed formulas produce only `Free` and `Bound`; the pure zero-axiom
+/// desugaring pass (`desugar_formula`) splits verified closed definable constants
+/// into `ConstOcc` and stCan-guarded nominal variables into `StCanFree` / `StCanBound`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Var {
     /// A free variable represented by its name.
     Free(String),
     /// A bound variable represented by its De Bruijn index.
     Bound(usize),
+    /// Occurrence `occ` of a verified closed definable constant (e.g. `V#0`, `V#1`).
+    ConstOcc(String, usize),
+    /// Occurrence `occ` of a Strongly Cantorian guarded free variable (e.g. `n#0`).
+    StCanFree(String, usize),
+    /// Occurrence `occ` of a Strongly Cantorian guarded bound variable (e.g. `b0#0`).
+    StCanBound(usize, usize),
 }
 
 /// Represents atomic propositions in the logic system.

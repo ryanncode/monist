@@ -120,7 +120,7 @@ mod tests {
         assert!(GraphArena::evaluate_formula_with_config(
             &arena,
             id2,
-            &EvalConfig::with_sc_constants(["V", "Omega"]),
+            &EvalConfig::new_checked(["V", "Empty"], Vec::<&str>::new(), ["Omega"]).unwrap(),
             &ResourceBudget::default(),
         )
         .is_ok());

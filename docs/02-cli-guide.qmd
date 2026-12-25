@@ -136,7 +136,9 @@ Proof accepted.
 
 ### Global Commands
 
-* `eval <formula>`: Immediately test a formula for stratification loops and geometric friction without entering the tactical proof state.
+* `eval <formula>`: Immediately test a formula under the active configuration (default Pure NF with conservative closed-constant desugaring for `V` and `Empty`), showing an explicit raw-vs-desugared verdict label.
+* `eval_strict <formula>`: Test a formula under raw syntactic weak stratification with zero desugaring (`V in V` collides).
+* `eval_counting <formula>`: Test a formula under NF + Rosser's Axiom of Counting (`N` as a Strongly Cantorian domain).
 * `check_strat <formula>`: An alias/sandbox command to run the AST parser and Bellman-Ford algorithm on raw geometry instantly before proofs.
 * `assume <name> <formula>`: Register a named axiom into the global environment.
 * `deff <name>(<args>) := <formula>`: Define a macro validated through Tarjan SCC pre-flattening and weak stratification checks before expansion.
@@ -164,7 +166,7 @@ Proof accepted.
 * `rw <hyp>` / `rewrite <hyp>`: Substitutes variables in the target AST using an active equality hypothesis.
 * `elevate [name]`: Applies Forster's $T$-operator ($x \mapsto x_\iota$) to elevate variables across topological stratum boundaries.
 * `collapse_loop`: Contracts 0-weight equality rings into unified concept vertices mid-proof.
-* `sc_cut <set>`: Injects Strongly Cantorian bedrock axioms into the local context.
+* `sc_cut <set>`: Registers a genuinely Strongly Cantorian domain or nominal atom (such as `N` under Rosser's Axiom of Counting, or a singleton-fixed atom `Omega`) into the local context. Explicitly rejects `V` per Specker's theorem.
 
 ---
 
@@ -195,7 +197,7 @@ The Bellman-Ford topological engine (`eval` / `step`) is incredibly fast, but it
 * **Lambda Abstraction (`z = \lambda x. t`)**: Generates a **`+1` weight** constraint. The abstracted function body sits one level higher than the variable it binds.
 * **Quine Pairs (`Q(a,b)`)**: Generates **`0` weight** constraints. Unlike standard Kuratowski pairs (which force a `+2` type shift), Quine pairs are geometrically "flat." 
 * **Strict Typestate Offset (`x < y`)**: Generates a **`-1` weight** constraint. The variable `x` must be strictly lower in typestate elevation than `y` ($x \le y - 1$).
-* **Set Comprehension (`{x | P(x)}`)**: Generates a **`+1` weight** constraint boundary. The internal formula $P(x)$ is forced to exist one topological level lower than the set defined by the comprehension. If a $+1$ shift topological cycle spans *across* this boundary (i.e. `in_comp == true`), it is recognized as a mathematical paradox and strictly rejected, whereas free-floating cycles outside of comprehensions may be isolated as Strongly Cantorian bedrock.
+* **Set Comprehension (`{x | P(x)}`)**: Generates a **`+1` weight** constraint boundary. Bound variables inside `{x | ...}` never split strata (so `{V | V in V}` and `{x | ~(x in x)}` always collide), whereas free occurrences of verified closed constants (`V`, `Empty`) desugar conservatively into independent description witnesses without deleting any membership edge.
 
 ### The Tactical Workflow
 When staring at a high-level mathematical theorem, your goal as the user is to act as the "compiler," using tactics to translate human semantics down into the raw spatial constraints listed above.

@@ -28,6 +28,7 @@ pub enum CoreError {
     BudgetExceeded(String),
     NumericOverflow,
     InvalidFormulaIndex(usize),
+    InvalidConfig(String),
 }
 
 impl fmt::Display for CoreError {
@@ -36,6 +37,7 @@ impl fmt::Display for CoreError {
             CoreError::BudgetExceeded(msg) => write!(f, "Resource budget exceeded: {}", msg),
             CoreError::NumericOverflow => write!(f, "Numeric overflow during topological evaluation"),
             CoreError::InvalidFormulaIndex(idx) => write!(f, "Invalid formula arena index: {}", idx),
+            CoreError::InvalidConfig(msg) => write!(f, "Invalid evaluation configuration: {}", msg),
         }
     }
 }

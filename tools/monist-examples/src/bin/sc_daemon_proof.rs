@@ -1,5 +1,5 @@
 use monist_core::ast::FormulaArena;
-use monist_core::graph::GraphArena;
+use monist_core::graph::{format_verdict_label, EvalConfig, GraphArena};
 use monist_core::smt::export_smt_lib;
 use monist_parser::parser::Parser;
 
@@ -20,7 +20,7 @@ impl Session {
         &mut self,
         formula: &str,
         test_name: &str,
-        cfg: &monist_core::graph::EvalConfig,
+        cfg: &EvalConfig,
     ) -> Result<(Vec<i32>, Vec<String>, bool, bool), String> {
         let budget = monist_core::budget::ResourceBudget::default();
         let mut parser = Parser::new(formula, &mut self.arena, budget);
@@ -37,10 +37,16 @@ impl Session {
             test_name
         );
         match &bf_result {
-            Ok((success_depths, sc_actions, _, _)) => {
+            Ok((success_depths, desugar_actions, _, _)) => {
                 println!(
                     "{}",
-                    export_smt_lib(&self.graph, test_name, None, sc_actions, Some(success_depths))
+                    export_smt_lib(
+                        &self.graph,
+                        test_name,
+                        None,
+                        desugar_actions,
+                        Some(success_depths)
+                    )
                 );
             }
             Err(collision_trace) => {
@@ -58,12 +64,12 @@ impl Session {
 
 fn main() {
     println!("============================================================");
-    println!("   Direct Observable Proof: SC Daemon Edge-Severing         ");
+    println!("   Strongly Cantorian Nominal Splitting & Pure NF Witness   ");
     println!("============================================================\n");
 
-    println!(">> Step 1: The Baseline Paradox (No SC Bedrock)");
-    println!("We evaluate a standard unstratified 2-cycle: 'S in y /\\ y in S'.");
-    println!("This should correctly trigger an Extensionality Collision in Bellman-Ford.\n");
+    println!(">> Step 1: Baseline Unstratified 2-Cycle (Pure NF)");
+    println!("Evaluating 'S in y /\\ y in S' without declaring S Strongly Cantorian.");
+    println!("Bellman-Ford must detect the negative-weight cycle.\n");
 
     let mut session_baseline = Session::new();
     let baseline_formula = "(S in y /\\ y in S)";
@@ -71,43 +77,60 @@ fn main() {
     match session_baseline.eval_organic(
         baseline_formula,
         "Baseline_Paradox",
-        &monist_core::graph::EvalConfig::default(),
+        &EvalConfig::default(),
     ) {
-        Ok((_, _, _, _)) => panic!("[FAIL] The engine incorrectly allowed the 2-cycle to compute without interference!"),
+        Ok((_, _, _, _)) => {
+            panic!("[FAIL] The engine incorrectly allowed an unguarded 2-cycle!")
+        }
         Err(e) => {
             println!("[SUCCESS] Baseline intercepted the paradox!");
             println!("Error: {}\n", e);
         }
     }
 
-    println!(">> Step 2: Activating the SC Daemon via 'S in S'");
-    println!(
-        "We evaluate the EXACT same paradox, but add 'S in S': '(S in y /\\ y in S) /\\ S in S'."
-    );
-    println!("The self-loop 'S in S' establishes S as a Strongly Cantorian set (S = T(S)).");
-    println!("The daemon should dynamically detect this, sever the outgoing +1 edge 'S in y',");
-    println!(
-        "and cleanly bypass the negative-weight cycle, isolating the ZFC-compliant bedrock.\n"
-    );
+    println!(">> Step 2: Specker's Theorem Guardrail on V");
+    println!("Attempting to register V as a Strongly Cantorian domain must fail:\n");
+    match EvalConfig::new_checked(["V", "Empty"], ["V"], Vec::<&str>::new()) {
+        Ok(_) => panic!("[FAIL] V was allowed in stcan_domains, violating Specker's theorem!"),
+        Err(e) => println!("[SUCCESS] Guardrail blocked V in stcan_domains: {}\n", e),
+    }
+
+    println!(">> Step 3: Pure NF Closed-Constant Desugaring on 'V in V'");
+    println!("In pure 1937 NF, free occurrences of the closed definable constant V");
+    println!("desugar conservatively to V#0 in V#1 (every membership edge preserved).\n");
+    let mut session_v = Session::new();
+    match session_v.eval_organic("V in V", "Pure_NF_V_in_V", &EvalConfig::default()) {
+        Ok((_, actions, _, _)) => {
+            println!("[SUCCESS] {}", format_verdict_label(&actions));
+            for a in &actions {
+                println!("  -> {}", a);
+            }
+            println!();
+        }
+        Err(e) => panic!("[FAIL] Pure NF closed-constant desugaring failed: {}", e),
+    }
+
+    println!(">> Step 4: Opt-In Strongly Cantorian Nominal Splitting on 'S'");
+    println!("Declaring S as a genuinely Strongly Cantorian nominal atom splits its");
+    println!("occurrences across strata (S#sc0, S#sc1, ...) while preserving all ∈ edges.\n");
 
     let mut session_sc = Session::new();
     let sc_formula = "((S in y /\\ y in S) /\\ S in S)";
 
-    let sc_cfg = monist_core::graph::EvalConfig::with_sc_constants(["V", "S"]);
-    match session_sc.eval_organic(sc_formula, "SC_Daemon_Isolation", &sc_cfg) {
-        Ok((_, _, _, _)) => {
-            println!("[SUCCESS] The SC Daemon actively severed the outgoing +1 edge!");
-            println!("The topological paradox was neutralized because S was recognized as ZFC-compliant bedrock.");
+    let sc_cfg = EvalConfig::new_checked(["V", "Empty"], ["S"], ["S"])
+        .expect("S is a valid opt-in stCan domain/atom");
+    match session_sc.eval_organic(sc_formula, "StCan_Nominal_Isolation", &sc_cfg) {
+        Ok((_, actions, _, _)) => {
+            println!("[SUCCESS] {}", format_verdict_label(&actions));
+            println!("Every membership edge remained intact; nominal occurrence splitting stratified S.");
         }
         Err(e) => {
-            println!("[FAIL] The daemon failed to sever the edges. Error: {}", e);
-            panic!("SC Daemon isolation failed.");
+            println!("[FAIL] Nominal splitting failed for stCan atom S: {}", e);
+            panic!("StCan nominal isolation failed.");
         }
     }
 
     println!("\n============================================================");
-    println!(
-        "[VERIFIED] Automated Detection of Strongly Cantorian Subgraphs is fully operational."
-    );
+    println!("[VERIFIED] Closed-constant desugaring + opt-in stCan guardrails operational.");
     println!("============================================================");
 }

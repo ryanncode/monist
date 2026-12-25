@@ -204,6 +204,14 @@ corpus=(
     "default|0|x in y /\\ y in z"
     "default|0|V in V"
     "strict|1|V in V"
+    "default|0|{x | x in V /\\ V in V}"
+    "strict|1|{x | x in V /\\ V in V}"
+    "default|1|{x | x in V /\\ ~(x in x)}"
+    "default|1|QPair(p, x, s) /\\ x in s /\\ x in V"
+    "default|1|{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}"
+    "counting|0|{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}"
+    "counting|1|n in N \\/ n in n"
+    "counting|0|n in N -> (n in A /\\ {n} in B /\\ A = B)"
     "default|1|x in x"
     "strict|1|x in x"
     "default|1|{x | ~(x in x)} in {x | ~(x in x)}"
@@ -240,6 +248,11 @@ for entry in "${corpus[@]}"; do
         rc_rust=$?
         "$LEAN_BIN" --eval-strict "$formula" >/dev/null 2>&1
         rc_lean=$?
+    elif [ "$mode" = "counting" ]; then
+        "$CLI_BIN" eval --counting "$formula" >/dev/null 2>&1
+        rc_rust=$?
+        "$LEAN_BIN" --eval-counting "$formula" >/dev/null 2>&1
+        rc_lean=$?
     else
         "$CLI_BIN" eval "$formula" >/dev/null 2>&1
         rc_rust=$?
@@ -253,6 +266,8 @@ for entry in "${corpus[@]}"; do
         if [ "$expected" -ne 2 ]; then
             if [ "$mode" = "strict" ]; then
                 smt_out=$("$CLI_BIN" export-smt --strict "$formula" 2>/dev/null)
+            elif [ "$mode" = "counting" ]; then
+                smt_out=$("$CLI_BIN" export-smt --counting "$formula" 2>/dev/null)
             else
                 smt_out=$("$CLI_BIN" export-smt "$formula" 2>/dev/null)
             fi
@@ -274,22 +289,22 @@ for entry in "${corpus[@]}"; do
                     fi
                 fi
                 if [ "$ext_ok" -eq 1 ]; then
-                    printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
+                    printf "[PASS] [%-8s] exit=%d  %s\n" "$mode" "$expected" "$formula"
                     corpus_pass=$((corpus_pass + 1))
                 else
-                    printf "[FAIL] [%-7s] External QF_LIA solver disagreed for: %s\n" "$mode" "$formula"
+                    printf "[FAIL] [%-8s] External QF_LIA solver disagreed for: %s\n" "$mode" "$formula"
                     failures=$((failures + 1))
                 fi
             else
-                printf "[FAIL] [%-7s] SMT spec-parity round-trip failed for: %s\n" "$mode" "$formula"
+                printf "[FAIL] [%-8s] SMT spec-parity round-trip failed for: %s\n" "$mode" "$formula"
                 failures=$((failures + 1))
             fi
         else
-            printf "[PASS] [%-7s] exit=%d  %s\n" "$mode" "$expected" "$formula"
+            printf "[PASS] [%-8s] exit=%d  %s\n" "$mode" "$expected" "$formula"
             corpus_pass=$((corpus_pass + 1))
         fi
     else
-        printf "[FAIL] [%-7s] expected=%d rust=%d lean=%d  %s\n" "$mode" "$expected" "$rc_rust" "$rc_lean" "$formula"
+        printf "[FAIL] [%-8s] expected=%d rust=%d lean=%d  %s\n" "$mode" "$expected" "$rc_rust" "$rc_lean" "$formula"
         failures=$((failures + 1))
     fi
 done
@@ -312,6 +327,8 @@ itp_tests=(
     "test_subset_transitivity.txt|Proof accepted. Theorem 'Subset_Trans' registered."
     "test_tactic_mockups.txt|Proof accepted. Theorem 'Test_Have' registered."
     "test_shadowing_parity.txt|Proof accepted. Theorem 'Shadow_Parity' registered."
+    "test_sc_cut_specker.txt|Specker's theorem: Universal Set V is provably non-Cantorian and cannot be registered via sc_cut."
+    "test_sc_cut_specker.txt|Stratification successful."
 )
 
 itp_pass=0

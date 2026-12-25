@@ -1,8 +1,8 @@
 use monist_core::ast::{Formula, FormulaArena, Var};
 use monist_core::budget::ResourceBudget;
 use monist_core::eval::ExecutionLimits;
-use monist_core::graph::{EvalConfig, GraphArena};
-use monist_core::smt::export_smt_lib;
+use monist_core::graph::{format_verdict_label, var_name_plain, EvalConfig, GraphArena};
+use monist_core::smt::{export_smt_lib_with_spec, SmtSpecMetadata};
 use monist_parser::parser::Parser;
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
@@ -51,22 +51,20 @@ pub struct GraphEdgeDto {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct DetailedEvaluationResult {
     pub is_stratified: bool,
+    pub verdict_label: String,
     pub max_k_iterations: usize,
     pub mcm: f64,
     pub is_nfp: bool,
     pub is_nfi: bool,
     pub smt_witness: String,
-    pub sc_actions: Vec<String>,
+    pub desugar_actions: Vec<String>,
     pub collision_trace: Option<String>,
     pub nodes: Vec<GraphNodeDto>,
     pub edges: Vec<GraphEdgeDto>,
 }
 
 fn format_scoped_var_label(v: &Var, scope: usize) -> String {
-    let base = match v {
-        Var::Free(s) => s.clone(),
-        Var::Bound(idx) => format!("b{}", idx),
-    };
+    let base = var_name_plain(v);
     if scope == 0 {
         base
     } else {
@@ -74,20 +72,33 @@ fn format_scoped_var_label(v: &Var, scope: usize) -> String {
     }
 }
 
-fn build_eval_config(enable_sc_bedrock: bool, sc_constants_csv: &str) -> EvalConfig {
-    if !enable_sc_bedrock {
-        return EvalConfig::strict();
-    }
-    let parsed: Vec<String> = sc_constants_csv
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if parsed.is_empty() {
-        EvalConfig::default()
+fn build_eval_config(
+    enable_closed_constants: bool,
+    enable_counting: bool,
+    stcan_domains_csv: &str,
+) -> Result<EvalConfig, String> {
+    let closed_constants: Vec<String> = if enable_closed_constants {
+        vec!["V".to_string(), "Empty".to_string()]
     } else {
-        EvalConfig::with_sc_constants(parsed)
+        Vec::new()
+    };
+
+    let mut stcan_domains: Vec<String> = Vec::new();
+    if enable_counting {
+        let parsed: Vec<String> = stcan_domains_csv
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parsed.is_empty() {
+            stcan_domains.push("N".to_string());
+        } else {
+            stcan_domains = parsed;
+        }
     }
+
+    EvalConfig::new_checked(closed_constants, stcan_domains, Vec::<String>::new())
+        .map_err(|e| e.to_string())
 }
 
 fn run_detailed_evaluation(
@@ -121,16 +132,32 @@ fn run_detailed_evaluation(
         None => (0, if is_stratified { 0.0 } else { -1.0 }),
     };
 
-    let (collision_trace, sc_actions, success_depths, is_nfp, is_nfi) = match &eval_res {
+    let (collision_trace, desugar_actions, success_depths, is_nfp, is_nfi) = match &eval_res {
         Ok((depths, actions, nfp, nfi)) => (None, actions.clone(), Some(depths.clone()), *nfp, *nfi),
-        Err(trace) => (Some(trace.clone()), graph.sc_actions.clone(), None, false, false),
+        Err(trace) => (
+            Some(trace.clone()),
+            graph.desugar_actions.clone(),
+            None,
+            false,
+            false,
+        ),
     };
 
-    let mut smt_witness = export_smt_lib(
+    let verdict_label = if is_stratified {
+        format_verdict_label(&desugar_actions).to_string()
+    } else {
+        "EXTENSIONALITY COLLISION".to_string()
+    };
+
+    let mut smt_witness = export_smt_lib_with_spec(
         &graph,
         input,
+        SmtSpecMetadata {
+            formula_source: input,
+            eval_mode: cfg.eval_mode_label(),
+        },
         collision_trace.as_deref(),
-        &sc_actions,
+        &desugar_actions,
         success_depths.as_deref(),
     );
 
@@ -145,11 +172,11 @@ fn run_detailed_evaluation(
             max_k_iterations
         ));
         trace_lines.push(format!(
-            "; [SUBSYSTEMS] NFP: {}, NFI: {}, SC-Bedrock: {} ({:?})",
-            is_nfp, is_nfi, cfg.enable_sc_bedrock, cfg.sc_constants
+            "; [SUBSYSTEMS] NFP: {}, NFI: {}, ClosedConstants: {:?}, stCanDomains: {:?}",
+            is_nfp, is_nfi, cfg.closed_constants, cfg.stcan_domains
         ));
-        for action in &sc_actions {
-            trace_lines.push(format!("; [SC-ACTION] {}", action));
+        for action in &desugar_actions {
+            trace_lines.push(format!("; [DESUGAR] {}", action));
         }
         if let Some(depths) = &success_depths {
             let assignments: Vec<String> = graph
@@ -215,12 +242,13 @@ fn run_detailed_evaluation(
 
     Ok(DetailedEvaluationResult {
         is_stratified,
+        verdict_label,
         max_k_iterations,
         mcm,
         is_nfp,
         is_nfi,
         smt_witness,
-        sc_actions,
+        desugar_actions,
         collision_trace,
         nodes,
         edges,
@@ -243,11 +271,13 @@ pub fn evaluate_formula(input: &str) -> Result<EvaluationResult, JsValue> {
 #[wasm_bindgen]
 pub fn evaluate_formula_with_options(
     input: &str,
-    enable_sc_bedrock: bool,
+    enable_closed_constants: bool,
+    enable_counting: bool,
     trace_topology: bool,
-    sc_constants_csv: &str,
+    stcan_domains_csv: &str,
 ) -> Result<JsValue, JsValue> {
-    let cfg = build_eval_config(enable_sc_bedrock, sc_constants_csv);
+    let cfg = build_eval_config(enable_closed_constants, enable_counting, stcan_domains_csv)
+        .map_err(|e| JsValue::from_str(&e))?;
     let res = run_detailed_evaluation(input, &cfg, trace_topology)
         .map_err(|e| JsValue::from_str(&e))?;
     serde_wasm_bindgen::to_value(&res).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -553,16 +583,16 @@ impl ReplWasmSession {
                     output_lines.push("No active proof.".to_string());
                 }
             }
-            "eval" | "eval_strict" | "check_strat" => {
+            "eval" | "eval_strict" | "eval_counting" | "check_strat" => {
                 if parts.len() < 2 {
                     error_msg = Some(format!("Usage: {} <formula>", cmd));
                     success = false;
                 } else {
                     let formula_str = parts[1..].join(" ");
-                    let cfg = if cmd == "eval_strict" {
-                        EvalConfig::strict()
-                    } else {
-                        self.inner.eval_config.clone()
+                    let cfg = match cmd {
+                        "eval_strict" => EvalConfig::strict(),
+                        "eval_counting" => EvalConfig::counting(),
+                        _ => self.inner.eval_config.clone(),
                     };
                     let budget = ResourceBudget::default();
                     let mut parser = Parser::with_macros(
@@ -586,9 +616,11 @@ impl ReplWasmSession {
                                     None => (0, if eval_res.is_ok() { 0.0 } else { -1.0 }),
                                 };
                                 match eval_res {
-                                    Ok(_) => output_lines.push(format!(
-                                        "Stratification successful. MCM = {:.2}, Max K-Iterations = {}",
-                                        mcm, max_k
+                                    Ok((_, actions, _, _)) => output_lines.push(format!(
+                                        "Stratification successful. [{}] MCM = {:.2}, Max K-Iterations = {}",
+                                        format_verdict_label(&actions),
+                                        mcm,
+                                        max_k
                                     )),
                                     Err(e) => output_lines.push(format!(
                                         "Extensionality Collision! {}",
@@ -618,7 +650,10 @@ impl ReplWasmSession {
             "sc_cut" => {
                 let name = parts.get(1).copied().unwrap_or("x");
                 match self.inner.tactic_sc_cut(name) {
-                    Ok(()) => output_lines.push(format!("SC bedrock constant '{}' registered.", name)),
+                    Ok(()) => output_lines.push(format!(
+                        "Strongly Cantorian domain/atom '{}' registered.",
+                        name
+                    )),
                     Err(e) => {
                         error_msg = Some(e);
                         success = false;
@@ -787,10 +822,12 @@ mod tests {
 
     #[test]
     fn test_tactical_challenges_1_through_5_exact_solutions() {
-        // Level 1: V in V (stratified with SC-Bedrock enabled, collision when strict)
-        let l1_sc = run_detailed_evaluation("V in V", &EvalConfig::default(), false).unwrap();
-        assert!(l1_sc.is_stratified);
-        assert!(!l1_sc.sc_actions.is_empty());
+        // Level 1: V in V (Pure NF closed-constant desugaring V#0:0 -> V#1:1 vs raw strict collision)
+        let l1_pure = run_detailed_evaluation("V in V", &EvalConfig::default(), false).unwrap();
+        assert!(l1_pure.is_stratified);
+        assert!(l1_pure.verdict_label.contains("Closed-Constant Desugaring"));
+        assert_eq!(l1_pure.nodes.len(), 2);
+        assert_eq!(l1_pure.desugar_actions.len(), 2);
 
         let l1_strict = run_detailed_evaluation("V in V", &EvalConfig::strict(), false).unwrap();
         assert!(!l1_strict.is_stratified);
@@ -807,9 +844,31 @@ mod tests {
         assert_eq!(l2.max_k_iterations, 0);
         assert!(l2.nodes.iter().any(|n| n.in_cycle));
 
-        // Level 3: Comprehension Boundary Protection ({V | V in V} remains strict)
-        let l3 = run_detailed_evaluation("{V | V in V}", &EvalConfig::default(), false).unwrap();
-        assert!(!l3.is_stratified);
+        // Level 3: Closed Constant V Inside Comprehension vs Bound Shadowing / Specker
+        let l3_valid =
+            run_detailed_evaluation("{x | x in V /\\ V in V}", &EvalConfig::default(), false)
+                .unwrap();
+        assert!(l3_valid.is_stratified);
+        let l3_shadowed =
+            run_detailed_evaluation("{V | V in V}", &EvalConfig::default(), false).unwrap();
+        assert!(!l3_shadowed.is_stratified);
+        let l3_specker = run_detailed_evaluation(
+            "QPair(p, x, s) /\\ x in s /\\ x in V",
+            &EvalConfig::default(),
+            false,
+        )
+        .unwrap();
+        assert!(!l3_specker.is_stratified);
+
+        // Axiom of Counting: unstratified induction over n in N (and Specker rejects V in stCan)
+        let ind = "{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}";
+        assert!(!run_detailed_evaluation(ind, &EvalConfig::default(), false)
+            .unwrap()
+            .is_stratified);
+        assert!(run_detailed_evaluation(ind, &EvalConfig::counting(), false)
+            .unwrap()
+            .is_stratified);
+        assert!(build_eval_config(true, true, "V").is_err());
 
         // Level 4: Quine Type-Level Ordered Pairs (flat equal depths vs Kuratowski)
         let l4_quine = run_detailed_evaluation(

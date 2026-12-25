@@ -14,10 +14,11 @@ Every positive witness and negative cycle is checked unconditionally at runtime 
 > **Advisory Verification Notice**
 > Graph extractions and stratification results produced directly by `monist-core` (Rust) are **advisory unless independently certified** by Lean 4's zero-axiom `verifyWitness` and `verifyNegativeCycle` checkers via `nf-sketches/parse-strat --ingest-smt` (automated in [`scripts/run_differential_tests.sh`](../../scripts/run_differential_tests.sh)).
 
-## SC Bedrock Policy (`EvalConfig`)
+## Evaluation Modes (`EvalConfig`)
 
-- `EvalConfig::strict()`: Pure Quine weak stratification with no Strongly Cantorian exemptions (`V ∈ V` fails).
-- `EvalConfig::default()`: Pre-registers the Universal Set constant `"V"` strictly outside set comprehensions (`in_comp == false`), allowing `V ∈ V` while still rejecting arbitrary undeclared `x ∈ x` and all comprehension self-membership (`{x | x ∈ x}`, `{x | ~(x ∈ x)}`).
+- `EvalConfig::strict()` (`pure-nf` raw syntax): Raw syntactic weak stratification with no desugaring or nominal shifts (`V ∈ V` fails).
+- `EvalConfig::default()` (`pure-nf`, conservative over 1937 Quine NF): Desugars free occurrences of verified closed definable constants (`V`, `Empty`) into fresh `Var::ConstOcc` vertices (`V#0 ∈ V#1`), keeping every membership edge intact while rejecting bound self-membership (`{V | V ∈ V}`), Russell's Paradox, and the global singleton map on `V`.
+- `EvalConfig::counting()` (`counting`, opt-in NF + Rosser's Axiom of Counting): Adds genuinely Strongly Cantorian domains (`stcan_domains = ["N"]`) so variables positively guarded by `n ∈ N` split into nominal occurrences across strata. Registering `"V"` in `stcan_domains` or `stcan_vars` is rejected by `EvalConfig::new_checked` per Specker's theorem.
 
 ## Navigation
 - ⬅️ **Previous:** [`monist-parser`](../monist-parser/README.md)

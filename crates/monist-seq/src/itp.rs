@@ -122,8 +122,9 @@ impl ReplSession {
             "  show_goal                     Show the current goal state",
             "  qed                           Complete and register verified proof",
             "  abort                         Abort current proof",
-            "  eval <formula>                Evaluate formula topology (default SC config)",
-            "  eval_strict <formula>         Evaluate under strict pure Quine NF",
+            "  eval <formula>                Evaluate under pure NF closed-constant desugaring (V, Empty)",
+            "  eval_strict <formula>         Evaluate under raw un-desugared Quine NF syntax",
+            "  eval_counting <formula>       Evaluate under NF + Axiom of Counting (N stCan)",
             "  check_strat <formula>         Certify weak stratification",
             "  exit | quit                   Exit CLI REPL",
             "",
@@ -144,7 +145,7 @@ impl ReplSession {
             "  stratify                      Certify weak stratification (closes admissibility goals)",
             "  elevate [var]                 Apply Forster T-functor shift (x ↦ x_iota)",
             "  collapse_loop                 Soundly contract positive ctx equality SCCs",
-            "  sc_cut <var>                  Register Strongly Cantorian constant in bedrock",
+            "  sc_cut <name>                 Register Strongly Cantorian domain/atom (rejects V per Specker)",
             "  schonfinkel                   Compile target to SKI combinator term",
             "  step [formula]                Execute geometric check on active target or formula",
         ]
@@ -566,7 +567,12 @@ impl ReplSession {
         match self.arena.get(idx) {
             Some(Formula::Comp(_, _, _)) => true,
             Some(Formula::Atom(Atomic::Eq(a, b))) => a == b,
-            Some(Formula::Atom(Atomic::Mem(x, y))) => self.eval_config.is_sc_neutralized(false, x, y),
+            Some(Formula::Atom(Atomic::Mem(Var::Free(x), Var::Free(y)))) => {
+                (self.eval_config.closed_constants.iter().any(|c| c == x)
+                    && self.eval_config.closed_constants.iter().any(|c| c == y))
+                    || self.eval_config.stcan_vars.iter().any(|v| v == x)
+                    || self.eval_config.stcan_vars.iter().any(|v| v == y)
+            }
             _ => false,
         }
     }
@@ -960,6 +966,9 @@ impl ReplSession {
                 }
             }
             Var::Bound(n) => Var::Bound(*n),
+            Var::ConstOcc(c, i) => Var::ConstOcc(c.clone(), *i),
+            Var::StCanFree(s, i) => Var::StCanFree(s.clone(), *i),
+            Var::StCanBound(k, i) => Var::StCanBound(*k, *i),
         }
     }
 
@@ -1031,23 +1040,32 @@ impl ReplSession {
         Ok(())
     }
 
-    /// Strongly Cantorian bedrock cut: registers `var_name` into `self.eval_config.sc_constants`
-    /// and records `SC_BEDROCK_<var>` in the active goal context (parity with `parse-strat::scCutTactic`).
+    /// Strongly Cantorian domain/atom cut: registers a genuinely Strongly Cantorian domain
+    /// or nominal atom (e.g. `N` under Rosser's Axiom of Counting, or singleton-fixed atom `Omega`).
+    /// Explicitly rejects `"V"` per Specker's theorem (`|V| > |P_1(V)|`).
     pub fn tactic_sc_cut(&mut self, var_name: &str) -> Result<(), String> {
         let state = self.active_state.as_mut().ok_or("No active goals.")?;
         if state.goals.is_empty() {
             return Err("No active goals.".to_string());
         }
-        self.eval_config.enable_sc_bedrock = true;
-        if !self.eval_config.sc_constants.iter().any(|c| c == var_name) {
-            self.eval_config.sc_constants.push(var_name.to_string());
+        if var_name == "V" {
+            return Err(
+                "Specker's theorem: Universal Set V is provably non-Cantorian and cannot be registered via sc_cut."
+                    .to_string(),
+            );
+        }
+        if !self.eval_config.stcan_domains.iter().any(|d| d == var_name) {
+            self.eval_config.stcan_domains.push(var_name.to_string());
+        }
+        if !self.eval_config.stcan_vars.iter().any(|v| v == var_name) {
+            self.eval_config.stcan_vars.push(var_name.to_string());
         }
         let current_goal = &mut state.goals[0];
-        let hyp_name = format!("SC_BEDROCK_{}", var_name);
+        let hyp_name = format!("STCAN_{}", var_name);
         if !current_goal.ctx.iter().any(|(n, _)| n == &hyp_name) {
             let v = Var::Free(var_name.to_string());
-            let sc_bedrock = self.arena.add(Formula::Atom(Atomic::Eq(v.clone(), v)));
-            current_goal.ctx.insert(0, (hyp_name, sc_bedrock));
+            let stcan_marker = self.arena.add(Formula::Atom(Atomic::Eq(v.clone(), v)));
+            current_goal.ctx.insert(0, (hyp_name, stcan_marker));
         }
         Ok(())
     }
@@ -1155,6 +1173,9 @@ impl ReplSession {
                     format!("v{}", idx)
                 }
             }
+            Var::ConstOcc(name, occ) => format!("{}#{}", name, occ),
+            Var::StCanFree(name, occ) => format!("{}#{}", name, occ),
+            Var::StCanBound(idx, occ) => format!("v{}#{}", idx, occ),
         }
     }
 }
@@ -1235,6 +1256,10 @@ mod tests {
         let t2 = parse(&mut s, "Omega in Omega");
         s.start_proof("QuineSC".into(), t2);
         assert!(s.tactic_stratify().is_err(), "Omega in Omega fails before sc_cut");
+        assert!(
+            s.tactic_sc_cut("V").is_err(),
+            "Specker's theorem: sc_cut V must be rejected"
+        );
         s.tactic_sc_cut("Omega").unwrap();
         assert!(s.tactic_stratify().is_ok(), "Omega in Omega succeeds after sc_cut Omega");
         assert!(s.finish_proof().is_ok());

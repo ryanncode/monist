@@ -23,7 +23,7 @@ Mainstream type systems and formal proof assistants (ZFC, Homotopy Type Theory, 
 Monist implements **Syntactic Monism**, shifting consistency enforcement from ontological hierarchies onto graph topology:
 
 * **Topological Stratification**: First-order formulas compile into weighted difference-constraint graphs under strict conjunctive weak stratification. Fast `O(V+E)` equality and DAG solvers handle the common case, backed by a checked Bellman-Ford solver and Karp's Minimum Cycle Mean (MCM) to isolate paradoxes as negative-weight cycles.
-* **Universal Set & Strongly Cantorian Bedrock**: Self-referential constants such as the Universal Set (`V ∈ V`) evaluate safely through a configurable Strongly Cantorian bedrock outside comprehensions, while comprehension interiors (`{x | ...}`) and undeclared self-membership remain strictly stratified. A `--strict` mode enforces pure Quine NF with no bedrock exemptions.
+* **Closed Definable Constants & Strongly Cantorian Domains**: Pure Quine NF evaluates the Universal Set (`V ∈ V`) and `Empty` conservatively via occurrence-polymorphic desugaring (`V#0 ∈ V#1`), keeping every membership edge intact while strictly forbidding bound self-membership (`{V | V ∈ V}`) and Russell's Paradox. An explicit `--strict` mode enforces raw syntactic stratification with no desugaring, and an opt-in `--counting` mode enables genuinely Strongly Cantorian domains (such as `N` under Rosser's Axiom of Counting) while rejecting `V` per Specker's theorem.
 * **GPU Interaction Combinators**: Validated formulas compile into combinator graphs and 32-bit 2-Symmetric Interaction Combinator (2-SIC) nets that reduce in parallel on WebGPU compute shaders (Metal, Vulkan, DX12) with an automatic CPU fallback.
 
 **The Dual-Verification Pipeline:** Monist pairs fast Rust execution with formal verification in its companion zero-Mathlib Lean 4 repository ([NF Sketches](https://github.com/ryanncode/nf-sketches)). The solver exports standard SMT-LIB v2 witnesses carrying both difference constraints and originating formula metadata, which Lean 4 independently re-parses and checks against zero-axiom checkers and machine-checked soundness and completeness theorems. Standalone Rust outputs should be treated as advisory until certified through the Lean 4 differential pipeline.
@@ -65,11 +65,14 @@ Evaluate stratified formulas, the Universal Set, and set-theoretic paradoxes fro
 # 1. Stratified identity passes
 cargo run -p monist-cli -- eval "forall x . x = x"
 
-# 2. Universal Set V ∈ V passes under default SC-Bedrock, fails under pure NF (--strict)
+# 2. Universal Set V ∈ V passes conservatively in Pure NF, fails under raw syntax (--strict)
 cargo run -p monist-cli -- eval "V in V"
 cargo run -p monist-cli -- eval --strict "V in V"
 
-# 3. Russell's Paradox triggers an Extensionality Collision and halts safely
+# 3. Unstratified induction over N requires opt-in Axiom of Counting (--counting)
+cargo run -p monist-cli -- eval --counting "{n | n in N /\ n in A /\ {n} in B /\ A = B}"
+
+# 4. Russell's Paradox triggers an Extensionality Collision and halts safely
 cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
 ```
 
@@ -78,17 +81,21 @@ cargo run -p monist-cli -- eval "{x | ~(x in x)} in {x | ~(x in x)}"
 Python workflows (PyTorch, JAX, neuro-symbolic agent loops) can call the Monist stratification engine and retrieve certified SMT-LIB v2 witnesses through PyO3 bindings:
 
 ```python
-from monist_python import Engine, evaluate_formula, evaluate_formula_strict
+from monist_python import Engine, evaluate_formula, evaluate_formula_strict, evaluate_formula_counting
 
 # Evaluate Russell's Paradox (Extensionality Collision)
 res = evaluate_formula("{x | ~(x in x)} in {x | ~(x in x)}")
 print(res.is_stratified)  # False
 print(res.mcm)            # -1.0
 
-# Configure a Strongly Cantorian bedrock or run strict pure NF
-oracle = Engine(enable_sc_bedrock=True, sc_constants=["V", "Omega"])
-print(oracle.evaluate("Omega in Omega").is_stratified)  # True
-print(evaluate_formula_strict("V in V").is_stratified)  # False
+# Pure NF closed constants vs. raw strict syntax vs. Axiom of Counting (N stCan)
+print(evaluate_formula("V in V").verdict_label)          # STRATIFIED (Pure NF — Closed-Constant Desugaring)
+print(evaluate_formula_strict("V in V").is_stratified)   # False
+print(evaluate_formula_counting("{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}").is_stratified)  # True
+
+# Configurable engine (rejects "V" in stcan_domains per Specker's theorem)
+oracle = Engine(stcan_domains=["N"], stcan_vars=["Omega"])
+print(oracle.evaluate("Omega in Omega").is_stratified)   # True
 ```
 
 Build the Python extension locally with `maturin develop --manifest-path crates/monist-python/Cargo.toml`.
@@ -109,10 +116,10 @@ Compiles validated formulas into SKI/B/C/T combinators with `T`-operator elevati
 Implements the interactive theorem prover shared across the terminal CLI and WebAssembly console, providing 20 sound tactics, single-source REPL help, goal management, validated JSON proof-session persistence synchronized with Lean 4's `parse-strat`, and genuine bounded-pole convergence telemetry.
 
 ### 4. `monist-wasm` & `tools/monist-console`: WebAssembly & Interactive Console
-Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, a strict/SC-bedrock toggle, browser session persistence with JSON save/load, guided NF tutorials, and automatically verified Tactical Challenges.
+Compiles the solver and interactive prover to WebAssembly, powering the browser-based Infoview console with live ReactFlow constraint-graph visualization, toggles for Pure NF closed constants, raw strict stratification, and the Axiom of Counting (`N` stCan), browser session persistence with JSON save/load, guided NF tutorials, and automatically verified Tactical Challenges.
 
 ### 5. `monist-python`: Python Bindings
-Exposes `Engine`, `evaluate_formula`, and `evaluate_formula_strict` to Python via PyO3, returning stratification verdicts, Karp MCM bounds, collision traces, and SMT-LIB v2 witnesses.
+Exposes `Engine`, `evaluate_formula`, `evaluate_formula_strict`, and `evaluate_formula_counting` to Python via PyO3, returning stratification verdicts, human-readable verdict labels, Karp MCM bounds, desugaring traces, collision traces, and spec-parity SMT-LIB v2 witnesses.
 
 ### 6. `monist-cli` & `monist-examples`: CLI & Mathematical Diagnostics
 Hosts the command-line evaluator, SMT-LIB v2 exporter, and REPL alongside runnable diagnostics exploring canonical NF constructions (Russell's Paradox, Specker's Refutation, Hailperin's axioms, Knaster-Tarski fixpoints, and GPU VSA demos).

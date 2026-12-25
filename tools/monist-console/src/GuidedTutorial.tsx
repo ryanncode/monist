@@ -10,23 +10,23 @@ export interface TutorialStep {
 
 export const TUTORIAL_QUINE_ATOM: TutorialStep[] = [
   {
-    title: "1. Universal Set SC Bedrock (V ∈ V)",
+    title: "1. Universal Set V ∈ V (Closed-Constant Desugaring)",
     description: (
       <>
-        <p>In standard ZFC set theory, Foundation forbids any self-membership. In Quine&apos;s New Foundations (NF), the Universal Set <code>V</code> satisfies <code>V ∈ V</code> when declared in the Strongly Cantorian bedrock outside comprehensions.</p>
-        <p>Evaluate <code>V in V</code> with <strong>SC-Bedrock</strong> enabled:</p>
+        <p>In standard ZFC set theory, Foundation forbids self-membership. In pure 1937 Quine NF, <code>V</code> is provably <em>not</em> Strongly Cantorian (Specker&apos;s theorem), yet <code>V ∈ V</code> holds conservatively by eliminating the closed stratified description <code>∀z. z ∈ u ↔ z = z</code> into fresh occurrences <code>V#0 ∈ V#1</code> with every membership edge preserved.</p>
+        <p>Evaluate <code>V in V</code> with <strong>Closed Constants (Pure NF)</strong> enabled:</p>
         <pre><code>V in V</code></pre>
       </>
     ),
     expectedCommand: /^V\s+(in|e|∈)\s+V$/,
     expectedStatsCondition: (stats) => stats?.isStratified === true,
-    onSuccessMessage: "Stratified! Notice how turning SC-Bedrock OFF switches to strict pure Quine NF where V ∈ V triggers an Extensionality Collision."
+    onSuccessMessage: "Stratified via conservative closed-constant desugaring (V#0 → V#1)! Unchecking Closed Constants switches to raw syntactic stratification where V ∈ V collides."
   },
   {
     title: "2. Breaking Stratification (Russell's Paradox)",
     description: (
       <>
-        <p>Inside comprehensions, self-membership is ALWAYS strictly rejected — even for declared constants. Evaluate Russell&apos;s comprehension:</p>
+        <p>Bound variables inside comprehensions can never split strata — even if named <code>V</code> (<code>{"{V | V ∈ V}"}</code>) or <code>x</code>. Evaluate Russell&apos;s comprehension:</p>
         <pre><code>{"{x | ~(x ∈ x)} ∈ {x | ~(x ∈ x)}"}</code></pre>
       </>
     ),
@@ -38,7 +38,7 @@ export const TUTORIAL_QUINE_ATOM: TutorialStep[] = [
     title: "3. Wrapping Up",
     description: (
       <>
-        <p>You&apos;ve seen how Monist certifies stratified formulas with a witness and isolates Extensionality Collisions with a minimal negative cycle!</p>
+        <p>You&apos;ve seen how Monist separates conservative Pure NF closed constants (<code>V</code>, <code>Empty</code>), raw syntactic stratification, and opt-in Strongly Cantorian domains (<code>N</code> under the Axiom of Counting)!</p>
       </>
     ),
     onSuccessMessage: ""

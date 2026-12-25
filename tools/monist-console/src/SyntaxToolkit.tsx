@@ -45,7 +45,8 @@ export const SYNTAX_GROUPS = [
       { code: 'x', desc: 'Variable x' },
       { code: 'y', desc: 'Variable y' },
       { code: 'z', desc: 'Variable z' },
-      { code: 'V', desc: 'Universal Set (SC Bedrock)' },
+      { code: 'V', desc: 'Universal Set (Closed Constant — Pure NF)' },
+      { code: 'N', desc: 'Natural Numbers (stCan Domain under Counting)' },
     ]
   },
   {

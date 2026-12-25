@@ -6,23 +6,34 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ScopedVar(pub Var, pub usize);
 
-/// Configuration controlling Strongly Cantorian (SC) constant neutralization.
+/// Verified base-NF closed definable constants backed by closed stratified defining
+/// predicates with unique existence (`∃! u. Δ_c(u)` via Stratified Comprehension +
+/// Extensionality): `"V"` (`∀z. z ∈ u ↔ z = z`) and `"Empty"` (`∀z. ¬(z ∈ u)`).
+pub const VERIFIED_CLOSED_CONSTANTS: &[&str] = &["V", "Empty"];
+
+/// Configuration controlling verified closed definable constant desugaring and opt-in
+/// Strongly Cantorian (`stCan`) domains in Quine's New Foundations (NF).
 /// Mirrors `EvalConfig` in `nf-sketches/nf-validate/NfValidate.lean` 1-to-1:
-/// - `EvalConfig::strict()`: pure Quine weak stratification (no SC exemptions).
-/// - `EvalConfig::default()`: pre-registers Universal Set constant `"V"` strictly
-///   outside comprehensions (`in_comp == false`). Undeclared variables (`x in x`)
-///   and all comprehension interiors (`{x | ...}`) remain strictly stratified.
+/// - `EvalConfig::strict()`: Raw un-desugared 1937 Quine syntax (`V ∈ V` fails raw syntax).
+/// - `EvalConfig::default()` (`pure-nf`): Pure 1937 Quine NF with occurrence-polymorphic
+///   desugaring for verified closed definable constants (`["V", "Empty"]`); zero extra axioms.
+/// - `EvalConfig::counting()` (`counting`): Pure NF + Rosser's Axiom of Counting (`"N"` as
+///   a genuinely Strongly Cantorian domain enabling unstratified induction over `n ∈ N`).
+/// `"V"` is provably non-Cantorian by Specker's theorem and is strictly forbidden in
+/// `stcan_domains` and `stcan_vars`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EvalConfig {
-    pub enable_sc_bedrock: bool,
-    pub sc_constants: Vec<String>,
+    pub closed_constants: Vec<String>,
+    pub stcan_domains: Vec<String>,
+    pub stcan_vars: Vec<String>,
 }
 
 impl Default for EvalConfig {
     fn default() -> Self {
         Self {
-            enable_sc_bedrock: true,
-            sc_constants: vec!["V".to_string()],
+            closed_constants: vec!["V".to_string(), "Empty".to_string()],
+            stcan_domains: Vec::new(),
+            stcan_vars: Vec::new(),
         }
     }
 }
@@ -30,31 +41,79 @@ impl Default for EvalConfig {
 impl EvalConfig {
     pub fn strict() -> Self {
         Self {
-            enable_sc_bedrock: false,
-            sc_constants: Vec::new(),
+            closed_constants: Vec::new(),
+            stcan_domains: Vec::new(),
+            stcan_vars: Vec::new(),
         }
     }
 
-    pub fn with_sc_constants<I, S>(constants: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
+    pub fn counting() -> Self {
         Self {
-            enable_sc_bedrock: true,
-            sc_constants: constants.into_iter().map(|s| s.into()).collect(),
+            closed_constants: vec!["V".to_string(), "Empty".to_string()],
+            stcan_domains: vec!["N".to_string()],
+            stcan_vars: Vec::new(),
         }
     }
 
-    pub fn is_sc_var(&self, v: &Var) -> bool {
-        match v {
-            Var::Free(s) => self.sc_constants.iter().any(|c| c == s),
-            Var::Bound(_) => false,
-        }
+    pub fn is_valid(&self) -> bool {
+        self.closed_constants
+            .iter()
+            .all(|c| VERIFIED_CLOSED_CONSTANTS.contains(&c.as_str()))
+            && !self.stcan_domains.iter().any(|d| d == "V")
+            && !self.stcan_vars.iter().any(|v| v == "V")
     }
 
-    pub fn is_sc_neutralized(&self, in_comp: bool, x: &Var, y: &Var) -> bool {
-        self.enable_sc_bedrock && !in_comp && (self.is_sc_var(x) || self.is_sc_var(y))
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.stcan_domains.iter().any(|d| d == "V") || self.stcan_vars.iter().any(|v| v == "V") {
+            return Err(CoreError::InvalidConfig(
+                "Specker's theorem: Universal Set V is provably non-Cantorian and cannot be registered as Strongly Cantorian."
+                    .to_string(),
+            ));
+        }
+        for c in &self.closed_constants {
+            if !VERIFIED_CLOSED_CONSTANTS.contains(&c.as_str()) {
+                return Err(CoreError::InvalidConfig(format!(
+                    "Unverified closed constant '{}': closed_constants must belong to the verified base-NF registry (V, Empty) backed by unique existence.",
+                    c
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn new_checked<I1, S1, I2, S2, I3, S3>(
+        closed_constants: I1,
+        stcan_domains: I2,
+        stcan_vars: I3,
+    ) -> Result<Self, CoreError>
+    where
+        I1: IntoIterator<Item = S1>,
+        S1: Into<String>,
+        I2: IntoIterator<Item = S2>,
+        S2: Into<String>,
+        I3: IntoIterator<Item = S3>,
+        S3: Into<String>,
+    {
+        let cfg = Self {
+            closed_constants: closed_constants.into_iter().map(Into::into).collect(),
+            stcan_domains: stcan_domains.into_iter().map(Into::into).collect(),
+            stcan_vars: stcan_vars.into_iter().map(Into::into).collect(),
+        };
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn eval_mode_label(&self) -> &'static str {
+        if self.closed_constants.is_empty()
+            && self.stcan_domains.is_empty()
+            && self.stcan_vars.is_empty()
+        {
+            "strict"
+        } else if !self.stcan_domains.is_empty() || !self.stcan_vars.is_empty() {
+            "counting"
+        } else {
+            "pure-nf"
+        }
     }
 }
 
@@ -91,26 +150,177 @@ impl From<Constraint> for Edge {
 pub struct ExtractedGraph {
     pub vars: Vec<ScopedVar>,
     pub constraints: Vec<Constraint>,
-    pub sc_actions: Vec<String>,
+    pub desugar_actions: Vec<String>,
 }
 
-fn var_name_plain(v: &Var) -> String {
+pub fn var_name_plain(v: &Var) -> String {
     match v {
         Var::Free(s) => s.clone(),
         Var::Bound(idx) => format!("b{}", idx),
+        Var::ConstOcc(c, i) => format!("{}#{}", c, i),
+        Var::StCanFree(x, i) => format!("{}#{}", x, i),
+        Var::StCanBound(k, i) => format!("b{}#{}", k, i),
     }
 }
 
-pub fn extract_atom_constraints_with_sc(
+/// Formats an explicit stratification verdict distinguishing raw 1937 Quine NF,
+/// conservative closed-constant desugaring, and opt-in Axiom of Counting `stCan` shifts.
+pub fn format_verdict_label(desugar_actions: &[String]) -> &'static str {
+    if desugar_actions.is_empty() {
+        "STRATIFIED (Raw Quine NF)"
+    } else if desugar_actions
+        .iter()
+        .any(|a| a.contains("Nominal stCan"))
+    {
+        "STRATIFIED (NF + Axiom of Counting — stCan nominal shift)"
+    } else {
+        "STRATIFIED (Pure NF — Closed-Constant Desugaring)"
+    }
+}
+
+fn collect_positive_stcan_guards(
+    arena: &FormulaArena,
+    idx: usize,
+    domains: &[String],
+    depth: usize,
+    budget: &ResourceBudget,
+    out_free: &mut Vec<String>,
+    out_bound: &mut Vec<usize>,
+) -> Result<(), CoreError> {
+    if domains.is_empty() {
+        return Ok(());
+    }
+    if depth > budget.max_depth {
+        return Err(CoreError::BudgetExceeded(format!(
+            "Guard scan nesting limit ({}) exceeded",
+            budget.max_depth
+        )));
+    }
+    let formula = arena.get(idx).ok_or(CoreError::InvalidFormulaIndex(idx))?;
+    match formula {
+        Formula::Atom(Atomic::Mem(Var::Free(x), Var::Free(dom))) => {
+            if domains.iter().any(|d| d == dom) {
+                out_free.push(x.clone());
+            }
+        }
+        Formula::Atom(Atomic::Mem(Var::Bound(k), Var::Free(dom))) => {
+            if domains.iter().any(|d| d == dom) {
+                out_bound.push(*k);
+            }
+        }
+        Formula::Conj(l, r) => {
+            collect_positive_stcan_guards(arena, *l, domains, depth + 1, budget, out_free, out_bound)?;
+            collect_positive_stcan_guards(arena, *r, domains, depth + 1, budget, out_free, out_bound)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn desugar_var(
+    cfg: &EvalConfig,
+    g_free: &[String],
+    g_bound: &[usize],
+    occ: &mut usize,
+    v: &Var,
+    scope: usize,
+    actions: &mut Vec<String>,
+) -> Var {
+    match v {
+        Var::Free(s) => {
+            if cfg.closed_constants.iter().any(|c| c == s) {
+                let id = *occ;
+                *occ += 1;
+                actions.push(format!(
+                    "Closed constant {} → {}#{} at scope {} (conservative pure NF)",
+                    s, s, id, scope
+                ));
+                Var::ConstOcc(s.clone(), id)
+            } else if cfg.stcan_vars.iter().any(|x| x == s) || g_free.iter().any(|x| x == s) {
+                let id = *occ;
+                *occ += 1;
+                actions.push(format!(
+                    "Nominal stCan variable {} → {}#{} at scope {}",
+                    s, s, id, scope
+                ));
+                Var::StCanFree(s.clone(), id)
+            } else {
+                Var::Free(s.clone())
+            }
+        }
+        Var::Bound(k) => {
+            if g_bound.contains(k) {
+                let id = *occ;
+                *occ += 1;
+                actions.push(format!(
+                    "Nominal stCan bound b{} → b{}#{} at scope {}",
+                    k, k, id, scope
+                ));
+                Var::StCanBound(*k, id)
+            } else {
+                Var::Bound(*k)
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+fn desugar_atomic(
+    cfg: &EvalConfig,
+    g_free: &[String],
+    g_bound: &[usize],
+    occ: &mut usize,
+    atomic: &Atomic,
+    scope: usize,
+    actions: &mut Vec<String>,
+) -> Atomic {
+    match atomic {
+        Atomic::Lt(x, y) => Atomic::Lt(
+            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+        ),
+        Atomic::Eq(x, y) => Atomic::Eq(
+            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+        ),
+        Atomic::Mem(x, y) => Atomic::Mem(
+            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+        ),
+        Atomic::QPair(p, x, y) => Atomic::QPair(
+            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, y, scope, actions),
+        ),
+        Atomic::QProj1(z, p) => Atomic::QProj1(
+            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
+        ),
+        Atomic::QProj2(z, p) => Atomic::QProj2(
+            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, p, scope, actions),
+        ),
+        Atomic::App(z, u, v) => Atomic::App(
+            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, u, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, v, scope, actions),
+        ),
+        Atomic::Lam(z, x, t) => Atomic::Lam(
+            desugar_var(cfg, g_free, g_bound, occ, z, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, x, scope, actions),
+            desugar_var(cfg, g_free, g_bound, occ, t, scope, actions),
+        ),
+    }
+}
+
+pub fn extract_atom_constraints(
     atomic: &Atomic,
     scope: usize,
     in_comp: bool,
-    cfg: &EvalConfig,
     budget: &ResourceBudget,
     vars: &mut Vec<ScopedVar>,
     vars_seen: &mut HashSet<ScopedVar>,
     constraints: &mut Vec<Constraint>,
-    sc_actions: &mut Vec<String>,
     edge_count: &mut usize,
 ) -> Result<(), CoreError> {
     let mut record_var = |sv: ScopedVar| {
@@ -151,17 +361,8 @@ pub fn extract_atom_constraints_with_sc(
             let sy = ScopedVar(y.clone(), scope);
             record_var(sx.clone());
             record_var(sy.clone());
-            if cfg.is_sc_neutralized(in_comp, x, y) {
-                sc_actions.push(format!(
-                    "Neutralized SC membership {} ∈ {} at scope {}",
-                    var_name_plain(x),
-                    var_name_plain(y),
-                    scope
-                ));
-            } else {
-                push_edge(sx.clone(), sy.clone(), 1, false)?;
-                push_edge(sy, sx, -1, false)?;
-            }
+            push_edge(sx.clone(), sy.clone(), 1, false)?;
+            push_edge(sy, sx, -1, false)?;
         }
         Atomic::Lt(x, y) => {
             // x < y  =>  d[x] <= d[y] - 1  =>  directed edge y -> x (-1)
@@ -228,8 +429,9 @@ pub fn extract_atom_constraints_with_sc(
 }
 
 /// Canonical, non-panicking constraint extraction across all subformulas.
-/// Enforces strict conjunctive weak stratification (no DNF disjunct dropping)
-/// and uses the stored scope ID on `Univ`/`Exist`/`Comp` nodes.
+/// Runs deterministic `desugar_formula` (verified closed-constant occurrence splitting
+/// + positive `conj`/`impl`-LHS stCan guarding) and extracts pure 1937 Quine weak
+/// stratification constraints with zero edge deletion.
 pub fn extract_constraints_checked(
     arena: &FormulaArena,
     formula_idx: usize,
@@ -238,12 +440,16 @@ pub fn extract_constraints_checked(
     cfg: &EvalConfig,
     budget: &ResourceBudget,
 ) -> Result<ExtractedGraph, CoreError> {
+    cfg.validate()?;
+
     let mut vars = Vec::new();
     let mut vars_seen = HashSet::new();
     let mut constraints = Vec::new();
-    let mut sc_actions = Vec::new();
+    let mut desugar_actions = Vec::new();
     let mut edge_count = 0usize;
+    let mut occ = 0usize;
 
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         arena: &FormulaArena,
         idx: usize,
@@ -251,11 +457,14 @@ pub fn extract_constraints_checked(
         in_comp: bool,
         depth: usize,
         cfg: &EvalConfig,
+        g_free: &[String],
+        g_bound: &[usize],
+        occ: &mut usize,
         budget: &ResourceBudget,
         vars: &mut Vec<ScopedVar>,
         vars_seen: &mut HashSet<ScopedVar>,
         constraints: &mut Vec<Constraint>,
-        sc_actions: &mut Vec<String>,
+        desugar_actions: &mut Vec<String>,
         edge_count: &mut usize,
     ) -> Result<(), CoreError> {
         if depth > budget.max_depth {
@@ -270,18 +479,20 @@ pub fn extract_constraints_checked(
             .ok_or(CoreError::InvalidFormulaIndex(idx))?;
 
         match formula {
-            Formula::Atom(atomic) => extract_atom_constraints_with_sc(
-                atomic,
-                scope,
-                in_comp,
-                cfg,
-                budget,
-                vars,
-                vars_seen,
-                constraints,
-                sc_actions,
-                edge_count,
-            ),
+            Formula::Atom(atomic) => {
+                let desugared =
+                    desugar_atomic(cfg, g_free, g_bound, occ, atomic, scope, desugar_actions);
+                extract_atom_constraints(
+                    &desugared,
+                    scope,
+                    in_comp,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    edge_count,
+                )
+            }
             Formula::Neg(inner) => visit(
                 arena,
                 *inner,
@@ -289,14 +500,37 @@ pub fn extract_constraints_checked(
                 in_comp,
                 depth + 1,
                 cfg,
+                g_free,
+                g_bound,
+                occ,
                 budget,
                 vars,
                 vars_seen,
                 constraints,
-                sc_actions,
+                desugar_actions,
                 edge_count,
             ),
-            Formula::Conj(l, r) | Formula::Disj(l, r) | Formula::Impl(l, r) => {
+            Formula::Conj(l, r) => {
+                let mut gf = g_free.to_vec();
+                let mut gb = g_bound.to_vec();
+                collect_positive_stcan_guards(
+                    arena,
+                    *l,
+                    &cfg.stcan_domains,
+                    depth + 1,
+                    budget,
+                    &mut gf,
+                    &mut gb,
+                )?;
+                collect_positive_stcan_guards(
+                    arena,
+                    *r,
+                    &cfg.stcan_domains,
+                    depth + 1,
+                    budget,
+                    &mut gf,
+                    &mut gb,
+                )?;
                 visit(
                     arena,
                     *l,
@@ -304,11 +538,14 @@ pub fn extract_constraints_checked(
                     in_comp,
                     depth + 1,
                     cfg,
+                    &gf,
+                    &gb,
+                    occ,
                     budget,
                     vars,
                     vars_seen,
                     constraints,
-                    sc_actions,
+                    desugar_actions,
                     edge_count,
                 )?;
                 visit(
@@ -318,42 +555,140 @@ pub fn extract_constraints_checked(
                     in_comp,
                     depth + 1,
                     cfg,
+                    &gf,
+                    &gb,
+                    occ,
                     budget,
                     vars,
                     vars_seen,
                     constraints,
-                    sc_actions,
+                    desugar_actions,
                     edge_count,
                 )
             }
-            Formula::Univ(n, _, inner) | Formula::Exist(n, _, inner) => visit(
-                arena,
-                *inner,
-                *n,
-                in_comp,
-                depth + 1,
-                cfg,
-                budget,
-                vars,
-                vars_seen,
-                constraints,
-                sc_actions,
-                edge_count,
-            ),
-            Formula::Comp(n, _, inner) => visit(
-                arena,
-                *inner,
-                *n,
-                true,
-                depth + 1,
-                cfg,
-                budget,
-                vars,
-                vars_seen,
-                constraints,
-                sc_actions,
-                edge_count,
-            ),
+            Formula::Disj(l, r) => {
+                visit(
+                    arena,
+                    *l,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    g_free,
+                    g_bound,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )?;
+                visit(
+                    arena,
+                    *r,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    g_free,
+                    g_bound,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )
+            }
+            Formula::Impl(l, r) => {
+                visit(
+                    arena,
+                    *l,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    g_free,
+                    g_bound,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )?;
+                let mut gf = g_free.to_vec();
+                let mut gb = g_bound.to_vec();
+                collect_positive_stcan_guards(
+                    arena,
+                    *l,
+                    &cfg.stcan_domains,
+                    depth + 1,
+                    budget,
+                    &mut gf,
+                    &mut gb,
+                )?;
+                visit(
+                    arena,
+                    *r,
+                    scope,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    &gf,
+                    &gb,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )
+            }
+            Formula::Univ(n, _, inner) | Formula::Exist(n, _, inner) => {
+                let shifted_bound: Vec<usize> = g_bound.iter().map(|&k| k + 1).collect();
+                visit(
+                    arena,
+                    *inner,
+                    *n,
+                    in_comp,
+                    depth + 1,
+                    cfg,
+                    g_free,
+                    &shifted_bound,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )
+            }
+            Formula::Comp(n, _, inner) => {
+                let shifted_bound: Vec<usize> = g_bound.iter().map(|&k| k + 1).collect();
+                visit(
+                    arena,
+                    *inner,
+                    *n,
+                    true,
+                    depth + 1,
+                    cfg,
+                    g_free,
+                    &shifted_bound,
+                    occ,
+                    budget,
+                    vars,
+                    vars_seen,
+                    constraints,
+                    desugar_actions,
+                    edge_count,
+                )
+            }
         }
     }
 
@@ -364,18 +699,21 @@ pub fn extract_constraints_checked(
         in_comp,
         0,
         cfg,
+        &[],
+        &[],
+        &mut occ,
         budget,
         &mut vars,
         &mut vars_seen,
         &mut constraints,
-        &mut sc_actions,
+        &mut desugar_actions,
         &mut edge_count,
     )?;
 
     Ok(ExtractedGraph {
         vars,
         constraints,
-        sc_actions,
+        desugar_actions,
     })
 }
 
@@ -413,14 +751,14 @@ enum BfsError {
 
 /// The GraphArena represents the CPU Geometry Layer in the hybrid pipeline.
 /// Stores scoped variables, directed weighted difference constraints, and
-/// deterministic SC neutralization actions.
+/// deterministic closed-constant / stCan desugaring actions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GraphArena {
     pub vars: Vec<ScopedVar>,
     pub var_to_idx: HashMap<ScopedVar, usize>,
     pub edges: Vec<(usize, usize, i32, bool)>,
     #[serde(default)]
-    pub sc_actions: Vec<String>,
+    pub desugar_actions: Vec<String>,
     #[serde(default)]
     pub last_cycle_edges: Vec<(usize, usize, i32)>,
 }
@@ -437,7 +775,7 @@ impl GraphArena {
             vars: Vec::new(),
             var_to_idx: HashMap::new(),
             edges: Vec::new(),
-            sc_actions: Vec::new(),
+            desugar_actions: Vec::new(),
             last_cycle_edges: Vec::new(),
         }
     }
@@ -463,7 +801,7 @@ impl GraphArena {
             let v = arena.add_var(c.v2.clone());
             arena.edges.push((u, v, c.weight, c.in_comp));
         }
-        arena.sc_actions = extracted.sc_actions.clone();
+        arena.desugar_actions = extracted.desugar_actions.clone();
         arena
     }
 
@@ -638,8 +976,8 @@ impl GraphArena {
                 let free_max = entries
                     .iter()
                     .filter_map(|(i, v)| match v {
-                        Var::Free(_) => Some(d[*i]),
-                        Var::Bound(_) => None,
+                        Var::Bound(_) | Var::StCanBound(_, _) => None,
+                        Var::Free(_) | Var::ConstOcc(_, _) | Var::StCanFree(_, _) => Some(d[*i]),
                     })
                     .max();
                 free_max.unwrap_or_else(|| entries.iter().map(|(i, _)| d[*i]).max().unwrap_or(0))
@@ -651,12 +989,12 @@ impl GraphArena {
                     is_nfi = false;
                 }
                 match v {
-                    Var::Bound(_) => {
+                    Var::Bound(_) | Var::StCanBound(_, _) => {
                         if w > base_weight {
                             is_nfp = false;
                         }
                     }
-                    Var::Free(_) => {
+                    Var::Free(_) | Var::ConstOcc(_, _) | Var::StCanFree(_, _) => {
                         if w > base_weight.saturating_add(1) {
                             is_nfp = false;
                         }
@@ -874,7 +1212,7 @@ impl GraphArena {
         self.last_cycle_edges.clear();
         let n = self.vars.len();
         if n == 0 {
-            return Ok((Vec::new(), self.sc_actions.clone(), true, true));
+            return Ok((Vec::new(), self.desugar_actions.clone(), true, true));
         }
 
         let all_intra_scope = self
@@ -948,7 +1286,7 @@ impl GraphArena {
                     );
                 }
                 let (is_nfp, is_nfi) = self.classify_subsystems(&combined_depths);
-                return Ok((combined_depths, self.sc_actions.clone(), is_nfp, is_nfi));
+                return Ok((combined_depths, self.desugar_actions.clone(), is_nfp, is_nfi));
             }
         }
 
@@ -958,7 +1296,7 @@ impl GraphArena {
                     return Err("Internal solver error: witness failed verification".to_string());
                 }
                 let (is_nfp, is_nfi) = self.classify_subsystems(&d);
-                Ok((d, self.sc_actions.clone(), is_nfp, is_nfi))
+                Ok((d, self.desugar_actions.clone(), is_nfp, is_nfi))
             }
             Err((err_msg, cycle)) => {
                 if !cycle.is_empty() {
@@ -1445,7 +1783,7 @@ mod negative_control_tests {
     }
 
     #[test]
-    fn test_strict_implies_sc_bedrock_monotonicity() {
+    fn test_strict_implies_pure_nf_monotonicity() {
         use crate::ast::{Atomic, Formula, FormulaArena};
 
         let cases: Vec<(Var, Var, bool)> = vec![

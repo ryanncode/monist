@@ -30,8 +30,9 @@ const STARTER_PROOFS = [
   { name: 'Modus Ponens', cmd: 'theorem ModusPonens ((x in A -> x in B) /\\ x in A) -> x in B' },
   { name: 'Identity', cmd: 'theorem Identity (x = y) -> (x = y)' },
   { name: 'De Morgan (LR)', cmd: 'theorem DeMorganLR ~(x = y \\/ y = z) -> (~(x = y) /\\ ~(y = z))' },
-  { name: 'Universal Set (V ∈ V)', cmd: 'theorem UniversalBedrock V in V' },
-  { name: 'Quine Atom (SC)', cmd: 'theorem QuineAtom Omega in Omega' },
+  { name: 'Universal Set (V ∈ V)', cmd: 'theorem UniversalSet V in V' },
+  { name: 'Counting Induction (N)', cmd: 'theorem CountingInduction {n | n in N /\\ n in A /\\ {n} in B /\\ A = B}' },
+  { name: 'Quine Atom (Ω)', cmd: 'theorem QuineAtom Omega in Omega' },
   { name: 'Russell Collision', cmd: 'theorem Russell {x | ~(x in x)} in {x | ~(x in x)}' },
   { name: 'Subset Transitivity', cmd: 'theorem SubsetTrans forall A B C z . ((z in A -> z in B) /\\ (z in B -> z in C)) -> (z in A -> z in C)' },
 ];
@@ -362,7 +363,7 @@ export function ReplConsole({ workerRef, onCommandExecuted }: ReplConsoleProps) 
               className="repl-input-field"
               value={inputValue}
               onChange={handleInputChange}
-              placeholder="Enter tactic or command (e.g. intro H, sc_cut Omega, stratify, qed)..."
+              placeholder="Enter tactic or command (e.g. intro H, sc_cut N, eval_counting ..., stratify, qed)..."
               disabled={isEvaluating}
             />
             {isEvaluating ? (

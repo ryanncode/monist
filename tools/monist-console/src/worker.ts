@@ -154,17 +154,19 @@ self.onmessage = async (e: MessageEvent) => {
   const {
     id,
     query,
-    useSCBedrock = true,
+    enableClosedConstants = true,
+    enableCounting = false,
     traceTopology = false,
-    scConstants = 'V',
+    stcanDomains = 'N',
   } = data;
 
   try {
     const res = evaluate_formula_with_options(
       query,
-      Boolean(useSCBedrock),
+      Boolean(enableClosedConstants),
+      Boolean(enableCounting),
       Boolean(traceTopology),
-      typeof scConstants === 'string' ? scConstants : 'V'
+      typeof stcanDomains === 'string' ? stcanDomains : 'N'
     );
     self.postMessage({
       id,

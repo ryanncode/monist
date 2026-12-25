@@ -441,7 +441,9 @@ Proof accepted.</code></pre>
 <section id="global-commands" class="level3" data-number="2.4.2">
 <h3 data-number="2.4.2" class="anchored" data-anchor-id="global-commands"><span class="header-section-number">2.4.2</span> Global Commands</h3>
 <ul>
-<li><code>eval &lt;formula&gt;</code>: Immediately test a formula for stratification loops and geometric friction without entering the tactical proof state.</li>
+<li><code>eval &lt;formula&gt;</code>: Immediately test a formula under the active configuration (default Pure NF with conservative closed-constant desugaring for <code>V</code> and <code>Empty</code>), showing an explicit raw-vs-desugared verdict label.</li>
+<li><code>eval_strict &lt;formula&gt;</code>: Test a formula under raw syntactic weak stratification with zero desugaring (<code>V in V</code> collides).</li>
+<li><code>eval_counting &lt;formula&gt;</code>: Test a formula under NF + Rosser’s Axiom of Counting (<code>N</code> as a Strongly Cantorian domain).</li>
 <li><code>check_strat &lt;formula&gt;</code>: An alias/sandbox command to run the AST parser and Bellman-Ford algorithm on raw geometry instantly before proofs.</li>
 <li><code>assume &lt;name&gt; &lt;formula&gt;</code>: Register a named axiom into the global environment.</li>
 <li><code>deff &lt;name&gt;(&lt;args&gt;) := &lt;formula&gt;</code>: Define a macro validated through Tarjan SCC pre-flattening and weak stratification checks before expansion.</li>
@@ -473,7 +475,7 @@ Proof accepted.</code></pre>
 <li><code>rw &lt;hyp&gt;</code> / <code>rewrite &lt;hyp&gt;</code>: Substitutes variables in the target AST using an active equality hypothesis.</li>
 <li><code>elevate [name]</code>: Applies Forster’s <span class="math inline">\(T\)</span>-operator (<span class="math inline">\(x \mapsto x_\iota\)</span>) to elevate variables across topological stratum boundaries.</li>
 <li><code>collapse_loop</code>: Contracts 0-weight equality rings into unified concept vertices mid-proof.</li>
-<li><code>sc_cut &lt;set&gt;</code>: Injects Strongly Cantorian bedrock axioms into the local context.</li>
+<li><code>sc_cut &lt;set&gt;</code>: Registers a genuinely Strongly Cantorian domain or nominal atom (such as <code>N</code> under Rosser’s Axiom of Counting, or a singleton-fixed atom <code>Omega</code>) into the local context. Explicitly rejects <code>V</code> per Specker’s theorem.</li>
 </ul>
 <hr>
 </section>
@@ -514,7 +516,7 @@ Proof accepted.</code></pre>
 <li><strong>Lambda Abstraction (<code>z = \lambda x. t</code>)</strong>: Generates a <strong><code>+1</code> weight</strong> constraint. The abstracted function body sits one level higher than the variable it binds.</li>
 <li><strong>Quine Pairs (<code>Q(a,b)</code>)</strong>: Generates <strong><code>0</code> weight</strong> constraints. Unlike standard Kuratowski pairs (which force a <code>+2</code> type shift), Quine pairs are geometrically “flat.”</li>
 <li><strong>Strict Typestate Offset (<code>x &lt; y</code>)</strong>: Generates a <strong><code>-1</code> weight</strong> constraint. The variable <code>x</code> must be strictly lower in typestate elevation than <code>y</code> (<span class="math inline">\(x \le y - 1\)</span>).</li>
-<li><strong>Set Comprehension (<code>{x | P(x)}</code>)</strong>: Generates a <strong><code>+1</code> weight</strong> constraint boundary. The internal formula <span class="math inline">\(P(x)\)</span> is forced to exist one topological level lower than the set defined by the comprehension. If a <span class="math inline">\(+1\)</span> shift topological cycle spans <em>across</em> this boundary (i.e.&nbsp;<code>in_comp == true</code>), it is recognized as a mathematical paradox and strictly rejected, whereas free-floating cycles outside of comprehensions may be isolated as Strongly Cantorian bedrock.</li>
+<li><strong>Set Comprehension (<code>{x | P(x)}</code>)</strong>: Generates a <strong><code>+1</code> weight</strong> constraint boundary. Bound variables inside <code>{x | ...}</code> never split strata (so <code>{V | V in V}</code> and <code>{x | ~(x in x)}</code> always collide), whereas free occurrences of verified closed constants (<code>V</code>, <code>Empty</code>) desugar conservatively into independent description witnesses without deleting any membership edge.</li>
 </ul>
 </section>
 <section id="the-tactical-workflow" class="level3" data-number="2.6.2">

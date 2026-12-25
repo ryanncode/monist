@@ -126,10 +126,10 @@ pub fn export_smt_lib(
     arena: &GraphArena,
     formula_name: &str,
     collision_trace: Option<&str>,
-    sc_actions: &[String],
+    desugar_actions: &[String],
     success_depths: Option<&[i32]>,
 ) -> String {
-    export_smt_lib_inner(arena, formula_name, None, collision_trace, sc_actions, success_depths)
+    export_smt_lib_inner(arena, formula_name, None, collision_trace, desugar_actions, success_depths)
 }
 
 /// Exports an SMT-LIB v2 block with originating formula-source, evaluation-mode,
@@ -139,7 +139,7 @@ pub fn export_smt_lib_with_spec(
     formula_name: &str,
     spec: SmtSpecMetadata<'_>,
     collision_trace: Option<&str>,
-    sc_actions: &[String],
+    desugar_actions: &[String],
     success_depths: Option<&[i32]>,
 ) -> String {
     export_smt_lib_inner(
@@ -147,7 +147,7 @@ pub fn export_smt_lib_with_spec(
         formula_name,
         Some(spec),
         collision_trace,
-        sc_actions,
+        desugar_actions,
         success_depths,
     )
 }
@@ -157,7 +157,7 @@ fn export_smt_lib_inner(
     formula_name: &str,
     spec: Option<SmtSpecMetadata<'_>>,
     collision_trace: Option<&str>,
-    sc_actions: &[String],
+    desugar_actions: &[String],
     success_depths: Option<&[i32]>,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -204,6 +204,27 @@ fn export_smt_lib_inner(
                     SExpr::sym(format!("v{}", i)),
                     SExpr::sym("bound"),
                     SExpr::int(*idx as i64),
+                    SExpr::int(*scope as i64),
+                ]),
+                Var::ConstOcc(name, occ) => SExpr::list(vec![
+                    SExpr::sym(format!("v{}", i)),
+                    SExpr::sym("const-occ"),
+                    SExpr::str(name),
+                    SExpr::int(*occ as i64),
+                    SExpr::int(*scope as i64),
+                ]),
+                Var::StCanFree(name, occ) => SExpr::list(vec![
+                    SExpr::sym(format!("v{}", i)),
+                    SExpr::sym("stcan-free"),
+                    SExpr::str(name),
+                    SExpr::int(*occ as i64),
+                    SExpr::int(*scope as i64),
+                ]),
+                Var::StCanBound(idx, occ) => SExpr::list(vec![
+                    SExpr::sym(format!("v{}", i)),
+                    SExpr::sym("stcan-bound"),
+                    SExpr::int(*idx as i64),
+                    SExpr::int(*occ as i64),
                     SExpr::int(*scope as i64),
                 ]),
             })
@@ -259,12 +280,12 @@ fn export_smt_lib_inner(
         );
     }
 
-    if !sc_actions.is_empty() {
-        let joined = sc_actions.join("; ");
+    if !desugar_actions.is_empty() {
+        let joined = desugar_actions.join("; ");
         lines.push(
             SExpr::list(vec![
                 SExpr::sym("set-info"),
-                SExpr::kw("sc-daemon-actions"),
+                SExpr::kw("desugar-actions"),
                 SExpr::str(joined),
             ])
             .to_string(),
@@ -308,10 +329,7 @@ fn export_smt_lib_inner(
     for (i, var) in arena.vars.iter().enumerate() {
         let name = format!("v{}", i);
         let ScopedVar(v, scope) = var;
-        let orig_name = match v {
-            Var::Free(s) => s.clone(),
-            Var::Bound(idx) => format!("b{}", idx),
-        };
+        let orig_name = crate::graph::var_name_plain(v);
         lines.push(format!(
             "; original variable: {} scope: {}",
             sanitize_smt_comment(&orig_name),

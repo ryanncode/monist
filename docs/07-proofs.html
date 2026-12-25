@@ -112,35 +112,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   }
 }</script>
 
-  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
-  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
-
-<script type="text/javascript">
-const typesetMath = (el) => {
-  if (window.MathJax) {
-    // MathJax Typeset
-    window.MathJax.typeset([el]);
-  } else if (window.katex) {
-    // KaTeX Render
-    var mathElements = el.getElementsByClassName("math");
-    var macros = [];
-    for (var i = 0; i < mathElements.length; i++) {
-      var texText = mathElements[i].firstChild;
-      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
-        window.katex.render(texText.data, mathElements[i], {
-          displayMode: mathElements[i].classList.contains('display'),
-          throwOnError: false,
-          macros: macros,
-          fleqn: false
-        });
-      }
-    }
-  }
-}
-window.Quarto = {
-  typesetMath
-};
-</script>
 
 </head>
 
@@ -323,18 +294,18 @@ window.Quarto = {
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../seq-embed <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build</span>
 <span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> ../parse-strat <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> build <span class="kw">&amp;&amp;</span> <span class="ex">lake</span> env lean Tests/test_suite.lean</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div></li>
 </ol>
-<p>Building <code>NfValidate.PrintAxioms</code> executes an automated elaboration-time audit across 36 core declarations, verifying that:</p>
+<p>Building <code>NfValidate.PrintAxioms</code> executes an automated elaboration-time audit across 47 core declarations, verifying that:</p>
 <ul>
-<li>The executable witness/cycle checkers, constraint extractors, and total Bellman-Ford fallback (<code>verifyWitness</code>, <code>verifyNegativeCycle</code>, <code>extractConstraintsWithSC</code>, <code>buildEdges</code>, <code>relaxEdges</code>, <code>solveBellmanFordFallback</code>) depend on <strong>zero axioms</strong>.</li>
-<li>The core soundness, total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on <strong>zero <code>Classical.choice</code></strong> (using at most kernel <code>propext</code> and <code>Quot.sound</code>).</li>
-<li>Every frozen verification contract in <code>NfValidate.Statements</code> bans <code>sorry</code>, <code>native_decide</code>, and custom axioms, guarantees total certification (<code>certified_stratification_total</code>, with no uncertified fallback branch), and lives strictly flat in <code>Type 0</code>/<code>Prop</code> with <strong>zero universe polymorphism</strong>.</li>
+<li>The executable witness/cycle checkers, closed-constant and Strongly Cantorian desugarer, constraint extractors, and total Bellman-Ford fallback (<code>verifyWitness</code>, <code>verifyNegativeCycle</code>, <code>desugarFormula</code>, <code>extractConstraintsForConfig</code>, <code>buildEdges</code>, <code>relaxEdges</code>, <code>solveBellmanFordFallback</code>) depend on <strong>zero axioms</strong>.</li>
+<li>The core soundness, closed-constant conservativity (<code>ClosedConstantConservativity.lean</code>), total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on <strong>zero <code>Classical.choice</code></strong> (using at most kernel <code>propext</code> and <code>Quot.sound</code>).</li>
+<li>Every frozen verification contract in <code>NfValidate.Statements</code> bans <code>sorry</code>, <code>native_decide</code>, and custom axioms, guarantees total certification (<code>certified_stratification_total</code>, with no uncertified fallback branch), enforces Specker’s theorem forbidding <code>V</code> as Strongly Cantorian, and lives strictly flat in <code>Type 0</code>/<code>Prop</code> with <strong>zero universe polymorphism</strong>.</li>
 </ul>
 </section>
 <section id="end-to-end-smt-lib-v2-spec-parity-differential-pipeline" class="level2" data-number="7.2">
 <h2 data-number="7.2" class="anchored" data-anchor-id="end-to-end-smt-lib-v2-spec-parity-differential-pipeline"><span class="header-section-number">7.2</span> End-to-End SMT-LIB v2 Spec-Parity &amp; Differential Pipeline</h2>
 <p>Monist and NF Sketches are linked by an automated differential verification pipeline (<a href="../scripts/run_differential_tests.sh"><code>scripts/run_differential_tests.sh</code></a>) that checks both solver agreement and formula-to-constraint faithfulness:</p>
 <ol type="1">
-<li><strong>Formula Spec-Parity:</strong> When <code>monist-cli</code> exports an SMT-LIB v2 (<code>QF_LIA</code>) witness, it includes the originating <code>:formula-source</code>, <code>:eval-mode</code> (<code>sc-bedrock</code> or <code>strict</code>), and structured <code>:var-map</code>. Lean’s <code>ParseStrat.SmtIngest</code> independently re-parses the formula, regenerates the canonical constraint graph, and rejects the block if the asserted edges diverge from the claimed formula.</li>
+<li><strong>Formula Spec-Parity:</strong> When <code>monist-cli</code> exports an SMT-LIB v2 (<code>QF_LIA</code>) witness, it includes the originating <code>:formula-source</code>, <code>:eval-mode</code> (<code>pure-nf</code>, <code>strict</code>, or <code>counting</code>), <code>:desugar-actions</code>, and structured <code>:var-map</code>. Lean’s <code>ParseStrat.SmtIngest</code> independently re-parses the formula, regenerates the canonical constraint graph, and rejects the block if the asserted edges diverge from the claimed formula.</li>
 <li><strong>Independent Certification &amp; Tamper Controls:</strong> Lean runs its own solver and validates both Rust’s and Lean’s witnesses or negative cycles through <code>verifyWitness</code> and <code>verifyNegativeCycle</code>. Negative tamper tests confirm that corrupted SAT witnesses, invalid negative cycles, and mismatched <code>:formula-source</code> assertions are all rejected with non-zero exit codes.</li>
 <li><strong>Optional Multi-Solver Cross-Check:</strong> When <code>z3</code> or <code>cvc5</code> is available on <code>PATH</code>, the differential script automatically cross-checks the exported <code>QF_LIA</code> blocks alongside Lean’s kernel verifier.</li>
 </ol>
@@ -350,7 +321,7 @@ window.Quarto = {
 <h2 data-number="7.3" class="anchored" data-anchor-id="non-well-founded-semantics-bounded-pole-realizability"><span class="header-section-number">7.3</span> Non-Well-Founded Semantics &amp; Bounded-Pole Realizability</h2>
 <p>Rather than enforcing consistency through an unbounded cumulative hierarchy of universes, both repositories separate <strong>static stratification verification</strong> from <strong>untyped bounded execution</strong>:</p>
 <ul>
-<li><strong>Stratification Geometry:</strong> Formulas compile into finite integer difference graphs where self-referential paradoxes appear as negative-weight cycles, while declared Strongly Cantorian constants (such as <span class="math inline">\(V \in V\)</span> outside comprehensions) remain admissible under default bedrock settings and are rejected under <code>--strict</code>.</li>
+<li><strong>Stratification Geometry:</strong> Formulas compile into finite integer difference graphs where self-referential paradoxes appear as negative-weight cycles. In Pure NF (<code>default</code>), verified closed definable constants (<code>V</code>, <code>Empty</code>) desugar conservatively into fresh occurrence vertices (<code>V#0 ∈ V#1</code>, proven equivalent in Lean 4’s <code>ClosedConstantConservativity.lean</code>) without deleting any membership edge; <code>--strict</code> checks raw syntax with zero desugaring, and <code>--counting</code> enables genuinely Strongly Cantorian domains (<code>N</code>) while rejecting <code>V</code> per Specker’s theorem.</li>
 <li><strong>Bounded-Pole Realizability:</strong> Untyped combinators (<code>UntypedComb.Realizability</code>) and 32-bit interaction nets (<code>monist-comb::realizability</code>) are specified behaviorally by pairing open terms with counter-environments and testing convergence inside a step budget derived from exact Karp Minimum Cycle Mean bounds.</li>
 </ul>
 

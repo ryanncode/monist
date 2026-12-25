@@ -2,7 +2,7 @@ use clap::{Parser as ClapParser, Subcommand};
 use colored::*;
 use monist_core::ast::FormulaArena;
 use monist_core::budget::ResourceBudget;
-use monist_core::graph::{EvalConfig, GraphArena};
+use monist_core::graph::{format_verdict_label, EvalConfig, GraphArena};
 use monist_core::smt::{export_smt_lib_with_spec, SmtSpecMetadata};
 use monist_parser::parser::Parser;
 use monist_seq::itp::ReplSession;
@@ -31,23 +31,32 @@ enum Commands {
         /// Export to SMT-LIB format
         #[arg(long)]
         export_smt: bool,
-        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        /// Disable closed-constant desugaring (raw un-desugared Quine NF syntax)
         #[arg(long)]
         strict: bool,
+        /// Enable Rosser's Axiom of Counting (N as Strongly Cantorian domain)
+        #[arg(long)]
+        counting: bool,
     },
     /// Verify a single formula without entering REPL
     Verify {
         formula: String,
-        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        /// Disable closed-constant desugaring (raw un-desugared Quine NF syntax)
         #[arg(long)]
         strict: bool,
+        /// Enable Rosser's Axiom of Counting (N as Strongly Cantorian domain)
+        #[arg(long)]
+        counting: bool,
     },
     /// Export a StratificationWitness in SMT-LIB format
     ExportSmt {
         formula: String,
-        /// Disable SC bedrock neutralization (strict pure Quine NF)
+        /// Disable closed-constant desugaring (raw un-desugared Quine NF syntax)
         #[arg(long)]
         strict: bool,
+        /// Enable Rosser's Axiom of Counting (N as Strongly Cantorian domain)
+        #[arg(long)]
+        counting: bool,
     },
     /// Run visual demonstrations
     Demo {
@@ -65,12 +74,26 @@ enum DemoAction {
 }
 
 
+fn cli_eval_config(strict: bool, counting: bool) -> (EvalConfig, &'static str) {
+    if strict {
+        (EvalConfig::strict(), "strict")
+    } else if counting {
+        (EvalConfig::counting(), "counting")
+    } else {
+        (EvalConfig::default(), "pure-nf")
+    }
+}
+
 fn main() -> RlResult<()> {
     let cli = Cli::parse();
 
     match &cli.command {
         Some(Commands::Repl) | None => run_repl(),
-        Some(Commands::Verify { formula, strict }) => {
+        Some(Commands::Verify {
+            formula,
+            strict,
+            counting,
+        }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
             let root_idx = match parser.parse_formula() {
@@ -81,11 +104,7 @@ fn main() -> RlResult<()> {
                 }
             };
 
-            let cfg = if *strict {
-                monist_core::graph::EvalConfig::strict()
-            } else {
-                monist_core::graph::EvalConfig::default()
-            };
+            let (cfg, _) = cli_eval_config(*strict, *counting);
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
@@ -101,7 +120,8 @@ fn main() -> RlResult<()> {
 
             match graph.evaluate_topology() {
                 Ok((_, actions, _, _)) => {
-                    eprintln!("{}", "Stratification successful.".green());
+                    let label = format_verdict_label(&actions);
+                    eprintln!("{} [{}]", "Stratification successful.".green(), label);
                     for action in actions {
                         eprintln!("{}", action.cyan());
                     }
@@ -113,7 +133,11 @@ fn main() -> RlResult<()> {
             }
             Ok(())
         }
-        Some(Commands::ExportSmt { formula, strict }) => {
+        Some(Commands::ExportSmt {
+            formula,
+            strict,
+            counting,
+        }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
             let root_idx = match parser.parse_formula() {
@@ -124,11 +148,7 @@ fn main() -> RlResult<()> {
                 }
             };
 
-            let cfg = if *strict {
-                monist_core::graph::EvalConfig::strict()
-            } else {
-                monist_core::graph::EvalConfig::default()
-            };
+            let (cfg, eval_mode) = cli_eval_config(*strict, *counting);
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
@@ -142,9 +162,9 @@ fn main() -> RlResult<()> {
                 }
             };
 
-            let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
+            let (trace, desugar_actions, success_depths) = match graph.evaluate_topology() {
                 Ok((depths, actions, _, _)) => (None, actions, Some(depths)),
-                Err(e) => (Some(e), Vec::new(), None),
+                Err(e) => (Some(e), graph.desugar_actions.clone(), None),
             };
 
             let smt_output = export_smt_lib_with_spec(
@@ -152,10 +172,10 @@ fn main() -> RlResult<()> {
                 "cli_input",
                 SmtSpecMetadata {
                     formula_source: formula,
-                    eval_mode: if *strict { "strict" } else { "sc-bedrock" },
+                    eval_mode,
                 },
                 trace.as_deref(),
-                &sc_actions,
+                &desugar_actions,
                 success_depths.as_deref(),
             );
             println!("{}", smt_output);
@@ -165,6 +185,7 @@ fn main() -> RlResult<()> {
             formula,
             export_smt,
             strict,
+            counting,
         }) => {
             let mut arena = FormulaArena::new();
             let mut parser = Parser::with_macros(formula, &mut arena, None, monist_core::budget::ResourceBudget::default());
@@ -176,11 +197,7 @@ fn main() -> RlResult<()> {
                 }
             };
 
-            let cfg = if *strict {
-                monist_core::graph::EvalConfig::strict()
-            } else {
-                monist_core::graph::EvalConfig::default()
-            };
+            let (cfg, eval_mode) = cli_eval_config(*strict, *counting);
             let mut graph = match GraphArena::from_formula(
                 &arena,
                 root_idx,
@@ -195,9 +212,9 @@ fn main() -> RlResult<()> {
             };
 
             if *export_smt {
-                let (trace, sc_actions, success_depths) = match graph.evaluate_topology() {
+                let (trace, desugar_actions, success_depths) = match graph.evaluate_topology() {
                     Ok((depths, actions, _, _)) => (None, actions, Some(depths)),
-                    Err(e) => (Some(e), Vec::new(), None),
+                    Err(e) => (Some(e), graph.desugar_actions.clone(), None),
                 };
 
                 let smt_output = export_smt_lib_with_spec(
@@ -205,17 +222,18 @@ fn main() -> RlResult<()> {
                     "cli_input",
                     SmtSpecMetadata {
                         formula_source: formula,
-                        eval_mode: if *strict { "strict" } else { "sc-bedrock" },
+                        eval_mode,
                     },
                     trace.as_deref(),
-                    &sc_actions,
+                    &desugar_actions,
                     success_depths.as_deref(),
                 );
                 println!("{}", smt_output);
             } else {
                 match graph.evaluate_topology() {
                     Ok((_, actions, _, _)) => {
-                        eprintln!("{}", "Stratification successful.".green());
+                        let label = format_verdict_label(&actions);
+                        eprintln!("{} [{}]", "Stratification successful.".green(), label);
                         for action in actions {
                             eprintln!("{}", action.cyan());
                         }
@@ -409,16 +427,16 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
             session.theorems.push((name.clone(), root_idx));
             println!("Axiom {} added.", name.cyan());
         }
-        "eval" | "eval_strict" => {
+        "eval" | "eval_strict" | "eval_counting" => {
             if parts.len() < 2 {
                 println!("Usage: {} <formula>", parts[0]);
                 return false;
             }
             let formula = parts[1..].join(" ");
-            let cfg = if parts[0] == "eval_strict" {
-                EvalConfig::strict()
-            } else {
-                session.eval_config.clone()
+            let cfg = match parts[0] {
+                "eval_strict" => EvalConfig::strict(),
+                "eval_counting" => EvalConfig::counting(),
+                _ => session.eval_config.clone(),
             };
             let mut parser = Parser::with_macros(
                 &formula,
@@ -446,7 +464,11 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
                 }
             };
             match graph.evaluate_topology() {
-                Ok((_, _, _, _)) => println!("{}", "Stratification successful.".green()),
+                Ok((_, actions, _, _)) => println!(
+                    "{} [{}]",
+                    "Stratification successful.".green(),
+                    format_verdict_label(&actions)
+                ),
                 Err(e) => println!("{}: {}", "Error".red(), e),
             }
         }
@@ -651,7 +673,7 @@ fn process_repl_command(input: &str, session: &mut ReplSession) -> bool {
             if let Err(e) = session.tactic_sc_cut(var_name) {
                 println!("{}: {}", "Error".red(), e);
             } else {
-                println!("SC bedrock constant '{}' registered.", var_name);
+                println!("Strongly Cantorian domain/atom '{}' registered.", var_name);
                 show_goal(session);
             }
         }

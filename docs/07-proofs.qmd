@@ -24,17 +24,17 @@ All four packages in `nf-sketches` (`nf-validate`, `parse-strat`, `seq-embed`, a
    cd ../parse-strat && lake build && lake env lean Tests/test_suite.lean
    ```
 
-Building `NfValidate.PrintAxioms` executes an automated elaboration-time audit across 36 core declarations, verifying that:
+Building `NfValidate.PrintAxioms` executes an automated elaboration-time audit across 47 core declarations, verifying that:
 
-* The executable witness/cycle checkers, constraint extractors, and total Bellman-Ford fallback (`verifyWitness`, `verifyNegativeCycle`, `extractConstraintsWithSC`, `buildEdges`, `relaxEdges`, `solveBellmanFordFallback`) depend on **zero axioms**.
-* The core soundness, total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on **zero `Classical.choice`** (using at most kernel `propext` and `Quot.sound`).
-* Every frozen verification contract in `NfValidate.Statements` bans `sorry`, `native_decide`, and custom axioms, guarantees total certification (`certified_stratification_total`, with no uncertified fallback branch), and lives strictly flat in `Type 0`/`Prop` with **zero universe polymorphism**.
+* The executable witness/cycle checkers, closed-constant and Strongly Cantorian desugarer, constraint extractors, and total Bellman-Ford fallback (`verifyWitness`, `verifyNegativeCycle`, `desugarFormula`, `extractConstraintsForConfig`, `buildEdges`, `relaxEdges`, `solveBellmanFordFallback`) depend on **zero axioms**.
+* The core soundness, closed-constant conservativity (`ClosedConstantConservativity.lean`), total-certification, graph-to-syntax equivalence, telescoping-sum, and finite-list pigeonhole proofs depend on **zero `Classical.choice`** (using at most kernel `propext` and `Quot.sound`).
+* Every frozen verification contract in `NfValidate.Statements` bans `sorry`, `native_decide`, and custom axioms, guarantees total certification (`certified_stratification_total`, with no uncertified fallback branch), enforces Specker's theorem forbidding `V` as Strongly Cantorian, and lives strictly flat in `Type 0`/`Prop` with **zero universe polymorphism**.
 
 ## End-to-End SMT-LIB v2 Spec-Parity & Differential Pipeline
 
 Monist and NF Sketches are linked by an automated differential verification pipeline ([`scripts/run_differential_tests.sh`](../scripts/run_differential_tests.sh)) that checks both solver agreement and formula-to-constraint faithfulness:
 
-1. **Formula Spec-Parity:** When `monist-cli` exports an SMT-LIB v2 (`QF_LIA`) witness, it includes the originating `:formula-source`, `:eval-mode` (`sc-bedrock` or `strict`), and structured `:var-map`. Lean's `ParseStrat.SmtIngest` independently re-parses the formula, regenerates the canonical constraint graph, and rejects the block if the asserted edges diverge from the claimed formula.
+1. **Formula Spec-Parity:** When `monist-cli` exports an SMT-LIB v2 (`QF_LIA`) witness, it includes the originating `:formula-source`, `:eval-mode` (`pure-nf`, `strict`, or `counting`), `:desugar-actions`, and structured `:var-map`. Lean's `ParseStrat.SmtIngest` independently re-parses the formula, regenerates the canonical constraint graph, and rejects the block if the asserted edges diverge from the claimed formula.
 2. **Independent Certification & Tamper Controls:** Lean runs its own solver and validates both Rust's and Lean's witnesses or negative cycles through `verifyWitness` and `verifyNegativeCycle`. Negative tamper tests confirm that corrupted SAT witnesses, invalid negative cycles, and mismatched `:formula-source` assertions are all rejected with non-zero exit codes.
 3. **Optional Multi-Solver Cross-Check:** When `z3` or `cvc5` is available on `PATH`, the differential script automatically cross-checks the exported `QF_LIA` blocks alongside Lean's kernel verifier.
 
@@ -53,5 +53,5 @@ bash scripts/run_differential_tests.sh
 
 Rather than enforcing consistency through an unbounded cumulative hierarchy of universes, both repositories separate **static stratification verification** from **untyped bounded execution**:
 
-* **Stratification Geometry:** Formulas compile into finite integer difference graphs where self-referential paradoxes appear as negative-weight cycles, while declared Strongly Cantorian constants (such as $V \in V$ outside comprehensions) remain admissible under default bedrock settings and are rejected under `--strict`.
+* **Stratification Geometry:** Formulas compile into finite integer difference graphs where self-referential paradoxes appear as negative-weight cycles. In Pure NF (`default`), verified closed definable constants (`V`, `Empty`) desugar conservatively into fresh occurrence vertices (`V#0 ∈ V#1`, proven equivalent in Lean 4's `ClosedConstantConservativity.lean`) without deleting any membership edge; `--strict` checks raw syntax with zero desugaring, and `--counting` enables genuinely Strongly Cantorian domains (`N`) while rejecting `V` per Specker's theorem.
 * **Bounded-Pole Realizability:** Untyped combinators (`UntypedComb.Realizability`) and 32-bit interaction nets (`monist-comb::realizability`) are specified behaviorally by pairing open terms with counter-environments and testing convergence inside a step budget derived from exact Karp Minimum Cycle Mean bounds.

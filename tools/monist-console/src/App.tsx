@@ -36,11 +36,12 @@ interface GraphEdgeDto {
 
 interface EvalStats {
   isStratified?: boolean;
+  verdictLabel?: string;
   iterations?: number;
   mcm?: number;
   isNfp?: boolean;
   isNfi?: boolean;
-  scActions?: string[];
+  desugarActions?: string[];
   collisionTrace?: string | null;
   nodes?: GraphNodeDto[];
   edges?: GraphEdgeDto[];
@@ -253,7 +254,7 @@ const GraphView = ({ stats }: { stats: EvalStats | null }) => {
           zIndex: 5,
         }}
       >
-        {isStable ? 'TOPOLOGY: STRATIFIED' : 'EXTENSIONALITY COLLISION'}
+        {stats.verdictLabel || (isStable ? 'TOPOLOGY: STRATIFIED' : 'EXTENSIONALITY COLLISION')}
       </div>
     </div>
   );
@@ -263,16 +264,22 @@ interface TacticalChallenge {
   title: string;
   desc: string;
   starterFormula: string;
-  verify: (query: string, stats: EvalStats, useSCBedrock: boolean, smtWitness: string | null) => boolean;
+  verify: (
+    query: string,
+    stats: EvalStats,
+    enableClosedConstants: boolean,
+    enableCounting: boolean,
+    smtWitness: string | null
+  ) => boolean;
 }
 
 const CHALLENGES: TacticalChallenge[] = [
   {
-    title: 'Level 1: Universal Set SC Bedrock',
-    desc: 'Evaluate `V in V` with SC-Bedrock enabled, then uncheck SC-Bedrock to switch to strict pure Quine NF and observe the Extensionality Collision.',
+    title: 'Level 1: Universal Set V ∈ V (Pure NF vs. Raw Strict)',
+    desc: 'Evaluate `V in V` with Closed Constants enabled (inspect `V#0 → V#1` in Graph View), then uncheck Closed Constants to switch to raw syntactic stratification and observe the Extensionality Collision.',
     starterFormula: 'V in V',
-    verify: (q, s, useSC) =>
-      /\bV\s*(in|∈|e)\s*V\b/.test(q) && !useSC && s.isStratified === false && (s.iterations ?? -1) === 0,
+    verify: (q, s, closedConst) =>
+      /\bV\s*(in|∈|e)\s*V\b/.test(q) && !closedConst && s.isStratified === false && (s.iterations ?? -1) === 0,
   },
   {
     title: 'Level 2: The Extensionality Trap',
@@ -283,26 +290,26 @@ const CHALLENGES: TacticalChallenge[] = [
   },
   {
     title: 'Level 3: Comprehension Boundary Protection',
-    desc: 'Even when `V` is declared in SC-Bedrock, evaluate `{V | V in V}` to verify that comprehension interiors remain strictly stratified.',
+    desc: 'With Closed Constants enabled, free `{x | x in V /\\ V in V}` desugars cleanly while bound shadowing `{V | V in V}` remains strictly unstratified. Evaluate `{V | V in V}` to verify the rejection.',
     starterFormula: '{V | V in V}',
-    verify: (q, s, useSC) =>
-      /\{\s*V\s*\|/.test(q) && useSC && s.isStratified === false,
+    verify: (q, s, closedConst) =>
+      /\{\s*V\s*\|/.test(q) && closedConst && s.isStratified === false,
   },
   {
-    title: 'Level 4: Quine Type-Level Ordered Pairs',
-    desc: 'Compare Kuratowski pairs `{{x}, {x, y}} = {{a}, {a, b}}` against Quine flat pairs `QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)` in the Graph View.',
-    starterFormula: 'QPair(p, x, y) /\\ QProj1(x, p) /\\ QProj2(y, p)',
-    verify: (q, s) => {
-      if (!q.includes('QPair') || s.isStratified !== true || !s.nodes || s.nodes.length < 3) return false;
-      const depths = s.nodes.map(n => n.depth).filter(hasFiniteDepth);
-      return depths.length >= 3 && depths.every(d => d === depths[0]);
-    },
+    title: 'Level 4: Axiom of Counting (Unstratified Induction)',
+    desc: 'Evaluate `{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}` in Pure NF (collision), then check Axiom of Counting (N stCan) to see positive-guarded nominal splitting stratify the formula.',
+    starterFormula: '{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}',
+    verify: (q, s, _closedConst, counting) =>
+      /\bN\b/.test(q) &&
+      counting &&
+      s.isStratified === true &&
+      Boolean(s.desugarActions?.some(a => a.includes('stCan'))),
   },
   {
     title: 'Level 5: Strict Stratum Contradiction',
     desc: 'Construct an asymmetric stratum contradiction `x < y /\\ y < x` and inspect the certified negative cycle in the SMT-LIB v2 Formal Witness tab.',
     starterFormula: 'x < y /\\ y < x',
-    verify: (q, s, _useSC, smt) =>
+    verify: (q, s, _closedConst, _counting, smt) =>
       q.includes('<') && s.isStratified === false && Boolean(smt && smt.includes(':status unsat') && smt.includes(':negative-cycle')),
   },
 ];
@@ -325,9 +332,10 @@ export default function App() {
   const debounceTimerRef = useRef<number | null>(null);
 
   // Real Engine Settings wired directly to WASM evaluate_formula_with_options
-  const [useSCBedrock, setUseSCBedrock] = useState(true);
+  const [enableClosedConstants, setEnableClosedConstants] = useState(true);
+  const [enableCounting, setEnableCounting] = useState(false);
   const [traceTopology, setTraceTopology] = useState(false);
-  const [scConstants, setScConstants] = useState('V');
+  const [stcanDomains, setStcanDomains] = useState('N');
 
   useEffect(() => {
     workerRef.current = new EvaluationWorker();
@@ -360,11 +368,12 @@ export default function App() {
 
         const s: EvalStats = {
           isStratified: data.is_stratified,
+          verdictLabel: data.verdict_label,
           iterations: data.max_k_iterations,
           mcm: data.mcm,
           isNfp: data.is_nfp,
           isNfi: data.is_nfi,
-          scActions: data.sc_actions ?? [],
+          desugarActions: data.desugar_actions ?? [],
           collisionTrace: data.collision_trace ?? null,
           nodes: data.nodes ?? [],
           edges: data.edges ?? [],
@@ -377,9 +386,10 @@ export default function App() {
       worker.postMessage({
         id: currentReqId,
         query: q,
-        useSCBedrock,
+        enableClosedConstants,
+        enableCounting,
         traceTopology,
-        scConstants,
+        stcanDomains,
       });
       setLastEvaluatedQuery(q);
 
@@ -393,7 +403,7 @@ export default function App() {
         }
       }, 5000);
     },
-    [useSCBedrock, traceTopology, scConstants]
+    [enableClosedConstants, enableCounting, traceTopology, stcanDomains]
   );
 
   const runEval = useCallback(
@@ -412,7 +422,7 @@ export default function App() {
     if (appMode === 'checker') {
       runEval(tokens.join(' '));
     }
-  }, [tokens, useSCBedrock, traceTopology, scConstants, appMode, runEval]);
+  }, [tokens, enableClosedConstants, enableCounting, traceTopology, stcanDomains, appMode, runEval]);
 
   useEffect(() => {
     if (appMode !== 'checker' || !stats || stats.error) return;
@@ -420,14 +430,17 @@ export default function App() {
       let changed = false;
       const next = { ...prev };
       CHALLENGES.forEach((chal, idx) => {
-        if (!next[idx] && chal.verify(lastEvaluatedQuery, stats, useSCBedrock, smtWitness)) {
+        if (
+          !next[idx] &&
+          chal.verify(lastEvaluatedQuery, stats, enableClosedConstants, enableCounting, smtWitness)
+        ) {
           next[idx] = true;
           changed = true;
         }
       });
       return changed ? next : prev;
     });
-  }, [appMode, stats, lastEvaluatedQuery, useSCBedrock, smtWitness]);
+  }, [appMode, stats, lastEvaluatedQuery, enableClosedConstants, enableCounting, smtWitness]);
 
   const cancelExecution = useCallback(() => {
     if (workerRef.current) {
@@ -577,7 +590,7 @@ export default function App() {
                   className="engine-toggles"
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
+                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                     gap: '10px',
                     paddingBottom: '10px',
                     borderBottom: '1px solid var(--border-color)',
@@ -587,13 +600,13 @@ export default function App() {
                 >
                   <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
                     <input
-                      id="toggle-sc-bedrock"
-                      name="useSCBedrock"
+                      id="toggle-closed-constants"
+                      name="enableClosedConstants"
                       type="checkbox"
-                      checked={useSCBedrock}
-                      onChange={e => setUseSCBedrock(e.target.checked)}
+                      checked={enableClosedConstants}
+                      onChange={e => setEnableClosedConstants(e.target.checked)}
                     />{' '}
-                    SC-Bedrock (V ∈ V)
+                    Closed Constants (V, Empty — Pure NF)
                   </label>
                   <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
                     <input
@@ -605,21 +618,41 @@ export default function App() {
                     />{' '}
                     Trace Tarjan / Karp
                   </label>
+                  <label className="tool-toggle" style={{ whiteSpace: 'nowrap' }}>
+                    <input
+                      id="toggle-counting"
+                      name="enableCounting"
+                      type="checkbox"
+                      checked={enableCounting}
+                      onChange={e => setEnableCounting(e.target.checked)}
+                    />{' '}
+                    Axiom of Counting (N stCan)
+                  </label>
                   <label
                     className="tool-toggle"
-                    style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem' }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      fontSize: '0.85rem',
+                      minWidth: 0,
+                      overflow: 'hidden',
+                    }}
                   >
-                    <span>SC Constants:</span>
+                    <span style={{ whiteSpace: 'nowrap' }}>stCan Domains:</span>
                     <input
-                      id="sc-constants-input"
-                      name="scConstants"
+                      id="stcan-domains-input"
+                      name="stcanDomains"
                       type="text"
-                      value={scConstants}
-                      disabled={!useSCBedrock}
-                      onChange={e => setScConstants(e.target.value)}
-                      placeholder="V, Omega"
+                      value={stcanDomains}
+                      disabled={!enableCounting}
+                      onChange={e => setStcanDomains(e.target.value)}
+                      placeholder="N, Fin"
                       style={{
                         flex: 1,
+                        minWidth: 0,
+                        width: '100%',
+                        boxSizing: 'border-box',
                         padding: '2px 6px',
                         fontFamily: 'Fira Code, monospace',
                         fontSize: '0.8rem',
@@ -653,6 +686,12 @@ export default function App() {
                           <div className="error-box">{stats.error}</div>
                         ) : (
                           <>
+                            <div className="stat-item">
+                              <span className="stat-label">Verdict</span>
+                              <span className={`stat-value ${stats.isStratified ? 'success' : 'error'}`}>
+                                {stats.verdictLabel || (stats.isStratified ? 'STRATIFIED' : 'EXTENSIONALITY COLLISION')}
+                              </span>
+                            </div>
                             <div className="stat-item">
                               <span className="stat-label">Stratified Topology</span>
                               <span className={`stat-value ${stats.isStratified ? 'success' : 'error'}`}>
@@ -697,10 +736,10 @@ export default function App() {
                                 {stats.nodes?.length ?? 0} nodes, {stats.edges?.length ?? 0} edges
                               </span>
                             </div>
-                            {stats.scActions && stats.scActions.length > 0 && (
+                            {stats.desugarActions && stats.desugarActions.length > 0 && (
                               <div className="stat-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
-                                <span className="stat-label">SC Bedrock Neutralizations</span>
-                                {stats.scActions.map((act, idx) => (
+                                <span className="stat-label">Desugaring / Nominal Shifts</span>
+                                {stats.desugarActions.map((act, idx) => (
                                   <code key={idx} style={{ fontSize: '0.8rem' }}>{act}</code>
                                 ))}
                               </div>
@@ -763,7 +802,13 @@ export default function App() {
                     Russell&apos;s Paradox (Collision)
                   </button>
                   <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('V in V'); }}>
-                    Universal Set V ∈ V (SC Bedrock)
+                    Universal Set V ∈ V (Closed-Constant Desugaring)
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('{x | x in V /\\ V in V}'); }}>
+                    Free V Inside Comprehension (Pure NF)
+                  </button>
+                  <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('{n | n in N /\\ n in A /\\ {n} in B /\\ A = B}'); }}>
+                    Unstratified Induction over N (Axiom of Counting)
                   </button>
                   <button className="btn-tut" onClick={() => { setAppMode('checker'); loadExample('Omega = {Omega}'); }}>
                     Quine Atom (Strict Comprehension Check)

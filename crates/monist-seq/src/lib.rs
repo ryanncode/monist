@@ -135,10 +135,11 @@ mod tests {
         let eq_xy = session.arena.add(Formula::Atom(Atomic::Eq(Var::Free("x".to_string()), Var::Free("y".to_string()))));
         
         session.start_proof("test_sc_cut".to_string(), eq_xy);
-        session.tactic_sc_cut("S").expect("sc_cut should inject Cantorian bedrock");
+        assert!(session.tactic_sc_cut("V").is_err(), "sc_cut V must be rejected per Specker");
+        session.tactic_sc_cut("N").expect("sc_cut N should register stCan domain");
 
         let ctx = &session.active_state.as_ref().unwrap().goals[0].ctx;
-        assert!(ctx.iter().any(|(name, _)| name == "SC_BEDROCK_S"));
+        assert!(ctx.iter().any(|(name, _)| name == "STCAN_N"));
     }
 
     #[test]
